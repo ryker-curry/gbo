@@ -221,6 +221,7 @@ def register(input, output, session, app_state, profile_pid):
             d["pid"] = pid
             d["games"] = cd.game_terms(db, pid, d["rows"])
             d["staff"] = cd.staff_compare(db, pid) if _staff() else (None, 0, [])
+            d["counts"] = cd.count_terms(db, pid)
             return d
         finally:
             db.close()
@@ -350,6 +351,21 @@ def register(input, output, session, app_state, profile_pid):
                        [[r["label"], _fmt(r["mine"], r["dp"]), _fmt(r["median"], r["dp"]),
                          "—" if r["pct"] is None else str(r["pct"]), _chip(r["read"])] for r in srows]),
                 title="Spring 2026 against the staff", right="staff only"))
+        counts = d.get("counts") or []
+        if counts:
+            # Dec 2026: season-to-season results by count from charted GBO
+            # game pitches (spring 2026 import + fall ball).
+            body = []
+            for season, crow in counts:
+                body.append([ui.strong(season), "", "", "", "", ""])
+                body.extend([[r["group"], r["pitches"], _fmt(r["strike_pct"], 1), _fmt(r["whiff_pct"], 1),
+                              _fmt(r["csw_pct"], 1), _fmt(r["rs100"], 2, sign=True)] for r in crow])
+            parts.append(ui_helpers.card(
+                _note("Every charted GBO game pitch, by the count it was thrown in. Spring 2026 comes from the "
+                      "hand-charted game logs (plus AWRE for the regional); fall is intrasquads and fall games, so "
+                      "the hitters are teammates. Two strikes overlaps the other rows."),
+                _table(["Count", "Pitches", "Strike %", "Whiff %", "CSW %", "Runs saved /100"], body, num_from=1),
+                title="Results by count, season to season"))
         if not parts:
             return None
         return ui.div(*parts, style="display:grid;gap:16px;margin-top:16px;")

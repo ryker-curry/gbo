@@ -81,7 +81,8 @@ from shiny import module, ui, render, req, reactive
 from shinywidgets import output_widget, render_plotly
 from sqlalchemy.orm import joinedload
 from database import get_session
-from models import Player, User, PitchType, PlayerPitchArsenal, StaffPlayerAssignment, Game, GamePitch, RapsodoPitch
+from models import Player, User, PitchType, PlayerPitchArsenal, StaffPlayerAssignment, Game, GamePitch, RapsodoPitch, Season
+from sqlalchemy import func
 from strike_zone import zone_whiff_pct  # Zone Whiff % (Nov 2026)
 from game_stats import compute_pitching_line, compute_pitch_type_breakdown, get_batter_hands, compute_pitch_mix_by_count, pitching_line_for
 from strike_zone import classify_attack_zone
@@ -299,7 +300,14 @@ def pitcher_profile_server(input, output, session, app_state):
         if not app_state.can_view_all_players():
             ids = [a.player_id for a in db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()]
             q = q.filter(Player.player_id.in_(ids))
-        return q.filter(Player.active.is_(True)).order_by(Player.last_name, Player.first_name).all()
+        active = q.filter(Player.active.is_(True)).order_by(Player.last_name, Player.first_name).all()
+        # Dec 2026 (spring 2026 import): staff can also open pitchers who
+        # have left but have charted games (e.g. Voss, Giltner), listed
+        # after the current staff.
+        charted = {pid for (pid,) in db.query(GamePitch.our_player_id).filter(GamePitch.is_our_team_batting.is_(False)).distinct()}
+        former = (q.filter(Player.active.is_(False), Player.player_id.in_(charted))
+                  .order_by(Player.last_name, Player.first_name).all()) if charted else []
+        return active + former
 
     # Deep link from Data Health "Pitch labels" (Oct 2026): open a pitcher on
     # a given view. Held until the pickers render with it, then cleared.
@@ -405,7 +413,7 @@ def pitcher_profile_server(input, output, session, app_state):
             db.close()
         if not pitchers:
             return ui_helpers.empty_state("No pitchers to show yet.")
-        choices = {str(p.player_id): f"{p.name_last_first}" + (f"  #{p.jersey_number}" if p.jersey_number else "") for p in pitchers}
+        choices = {str(p.player_id): f"{p.name_last_first}" + (f"  #{p.jersey_number}" if p.jersey_number else "") + ("" if p.active else "  (former)") for p in pitchers}
         _pending_tick()
         sel = str(_pending["pid"]) if _pending["pid"] is not None and str(_pending["pid"]) in choices else None
         _pending["pid"] = None
@@ -463,17 +471,35 @@ def pitcher_profile_server(input, output, session, app_state):
             game_choices = {"__season__": "Season (All Games)"}
             for g in games:
                 game_choices[str(g.game_id)] = _game_label(g)
+            # Season picker (Dec 2026, spring 2026 import): only seasons
+            # this pitcher has games in, newest first; defaults to the
+            # newest so spring 2026 and fall ball don't blend together.
+            season_ids = {g.season_id for g in games if g.season_id is not None}
+            seasons = db.query(Season).filter(Season.season_id.in_(season_ids)).all() if season_ids else []
+            last_game = {sid: max(g.game_date for g in games if g.season_id == sid) for sid in season_ids}
+            seasons.sort(key=lambda s_: last_game[s_.season_id], reverse=True)
+            season_choices = {str(s_.season_id): s_.season_name for s_ in seasons}
+            season_choices["__range__"] = "Custom dates (From/To)"
         finally:
             db.close()
 
         return ui.layout_columns(
+            ui.input_select("pp_season", "Season", choices=season_choices),
             ui.input_select("pp_game_select", "Game", choices=game_choices),
             ui.input_date("pp_date_from", "From", value=date.today() - timedelta(days=365)),
             ui.input_date("pp_date_to", "To", value=date.today()),
             ui.input_select("pp_pitch_type", "Pitch Type", choices=type_choices),
             ui.input_select("pp_game_scope", "Games", choices={"all": "All Games", "intrasquad": "Intrasquad Only", "external": "External Only"}),
-            col_widths=[2, 3, 3, 2, 2],
+            col_widths=[2, 2, 2, 2, 2, 2],
         )
+
+    def _season_dates(season_id):
+        """(first, last) game date of a season, or (None, None)."""
+        db = get_session()
+        try:
+            return db.query(func.min(Game.game_date), func.max(Game.game_date)).filter(Game.season_id == season_id).one()
+        finally:
+            db.close()
 
     def _current_filters():
         req("pp_date_from" in input)
@@ -484,6 +510,13 @@ def pitcher_profile_server(input, output, session, app_state):
         game_id = None
         if "pp_game_select" in input and input.pp_game_select() and input.pp_game_select() != "__season__":
             game_id = int(input.pp_game_select())
+        date_from, date_to = input.pp_date_from(), input.pp_date_to()
+        season = input.pp_season() if "pp_season" in input else "__range__"
+        if season and season != "__range__":
+            # A season overrides From/To (they only apply to "Custom dates").
+            d0, d1 = _season_dates(int(season))
+            if d0 is not None:
+                date_from, date_to = d0, d1
         return {
             # A specific game overrides the date range entirely rather
             # than narrowing within it -- picking a game and having
@@ -492,8 +525,8 @@ def pitcher_profile_server(input, output, session, app_state):
             # way to fail. game_scope is moot too once one exact game
             # is picked, so it's left as-is and simply unused downstream
             # (see analytics.profile_queries._apply_filters).
-            "date_from": None if game_id is not None else input.pp_date_from(),
-            "date_to": None if game_id is not None else input.pp_date_to(),
+            "date_from": None if game_id is not None else date_from,
+            "date_to": None if game_id is not None else date_to,
             "pitch_type": None if pitch_type == "__all__" else pitch_type,
             "game_scope": input.pp_game_scope(),
             "game_id": game_id,

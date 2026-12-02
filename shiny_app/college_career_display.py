@@ -44,6 +44,43 @@ def _section(title, columns, rows, total, partial):
     return ui.div(ui.p(ui.strong(title)), _table(columns, rows, total), ui.p(note, class_="text-muted small"))
 
 
+def _charted_section(db, pid):
+    """Dec 2026 (spring 2026 import): pitch-level numbers for each official
+    Pitt State season charted in GBO, under the official lines. Covers
+    charted games only, so no IP/ERA here -- those stay in the table above."""
+    from models import Game, Season
+    from game_stats import get_pitching_pitches, compute_pitching_line
+    import career_development as cd
+    seasons = (db.query(Season).join(Game, Game.season_id == Season.season_id)
+               .filter(Season.is_official.is_(True)).distinct().all())
+    rows = []
+    for season in seasons:
+        pitches = [p for p in get_pitching_pitches(db, pid, season_id=season.season_id) if p.is_pitch]
+        if not pitches:
+            continue
+        line = compute_pitching_line(pitches)
+        summ = cd.pitch_summary(pitches)
+        bf = line.get("Batters Faced") or 0
+        games = len({p.game_id for p in pitches})
+        f1 = lambda v: cc.DASH if v is None else f"{v:.1f}"
+        rows.append((max(p.game.game_date for p in pitches), {
+            "Season": season.season_name, "G": str(games), "Pitches": str(len(pitches)), "BF": str(bf),
+            "K %": f1(line.get("K %")), "BB %": f1(line.get("BB") / bf * 100 if bf else None),
+            "Strike %": f1(summ["strike_pct"]), "1st-Pitch Strike %": f1(line.get("First Pitch Strike %")),
+            "Whiff %": f1(summ["whiff_pct"]), "CSW %": f1(summ["csw_pct"]),
+            "Runs saved /100": cc.DASH if summ["rs100"] is None else f"{summ['rs100']:+.2f}",
+        }))
+    if not rows:
+        return None
+    rows = [r for _, r in sorted(rows, key=lambda t: t[0], reverse=True)]
+    cols = ("Season", "G", "Pitches", "BF", "K %", "BB %", "Strike %", "1st-Pitch Strike %", "Whiff %", "CSW %", "Runs saved /100")
+    return ui.div(ui.p(ui.strong("Pitch data charted in GBO")), _table(cols, rows, None),
+                  ui.p("From the games charted pitch by pitch (spring 2026: the staff's hand-charted logs, plus AWRE for "
+                       "the regional). Some games weren't charted, so totals are below the official line above. "
+                       "Whiff % is whiffs over swings; CSW % is called strikes plus whiffs over pitches.",
+                       class_="text-muted small"))
+
+
 def register(input, output, session, app_state, profile_pid):
     """Call from player_profile_server. profile_pid(db) -> shown player id."""
     _tick = reactive.Value(0)
@@ -75,6 +112,9 @@ def register(input, output, session, app_state, profile_pid):
             if p is not None and not p.is_pitcher:
                 sections.reverse()
             sections = [s for s in sections if s is not None]
+            charted = _charted_section(db, pid)
+            if charted is not None:
+                sections.insert(1 if (p is None or p.is_pitcher) and sections else len(sections), charted)
             if not sections:
                 sections = [ui_helpers.empty_state("No college seasons on file yet." + (" Add one below." if _staff() else ""))]
             intro = ui.p("Official season stats from Pitt State and the schools he played at before. "

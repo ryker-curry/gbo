@@ -374,3 +374,70 @@ def staff_compare(db, player_id, term=SPRING_TERM):
         read = "No data" if pct is None else "Above staff" if pct >= 67 else "Below staff" if pct <= 33 else "Near staff"
         out.append(dict(label=label, dp=dp, mine=mine, median=mid, pct=pct, read=read))
     return me, len(others), out
+
+
+# ---------------------------------------------------------------- by count
+COUNT_GROUPS = ["First pitch (0-0)", "Pitcher ahead", "Even", "Pitcher behind", "Two strikes"]
+
+
+def _count_groups(b, s):
+    out = []
+    if b == 0 and s == 0:
+        out.append("First pitch (0-0)")
+    elif s > b:
+        out.append("Pitcher ahead")
+    elif b > s:
+        out.append("Pitcher behind")
+    else:
+        out.append("Even")
+    if s == 2:
+        out.append("Two strikes")
+    return out
+
+
+def pitch_summary(pitches):
+    """Strike / whiff / CSW / runs saved for a list of GamePitch rows (same
+    definitions as game_terms). None if empty."""
+    n = len(pitches)
+    if not n:
+        return None
+    oc = [p.pitch_outcome for p in pitches]
+    balls = sum(o in ("Ball", "HBP") for o in oc)
+    called = sum(o == "Called Strike" for o in oc)
+    whiff = sum(o == "Swing and Miss" for o in oc)
+    swings = sum(o in ("Swing and Miss", "Foul", "In Play") for o in oc)
+    rv = sum(float(p.run_value or 0) for p in pitches)
+    pct = lambda a, b: a / b * 100 if b else None
+    return dict(pitches=n, strike_pct=pct(n - balls, n), whiff_pct=pct(whiff, swings),
+                csw_pct=pct(called + whiff, n), rs100=-rv / n * 100)
+
+
+def count_terms(db, player_id):
+    """Dec 2026 (spring 2026 import): results by count, one block per season
+    with charted GBO game pitches (Spring 2026 = hand charting + AWRE; Fall
+    2026 = intrasquads and fall games). Returns [(season_name, [row...])],
+    newest first; each row has group + pitch_summary fields."""
+    from models import Game, GamePitch, Season
+    q = (db.query(GamePitch, Season.season_name, Game.game_date)
+         .join(Game, GamePitch.game_id == Game.game_id).join(Season, Game.season_id == Season.season_id)
+         .filter(((GamePitch.is_our_team_batting.is_(False)) & (GamePitch.our_player_id == player_id))
+                 | ((GamePitch.is_our_team_batting.is_(True)) & (GamePitch.opponent_our_player_id == player_id)))
+         .filter(GamePitch.is_pitch.is_(True)))
+    by = defaultdict(lambda: defaultdict(list))
+    last = {}
+    for gp, season, gdate in q:
+        if gp.balls_before is None or gp.strikes_before is None:
+            continue
+        last[season] = max(last.get(season, gdate), gdate)
+        by[season]["All counts"].append(gp)
+        for grp in _count_groups(gp.balls_before, gp.strikes_before):
+            by[season][grp].append(gp)
+    out = []
+    for season in sorted(by, key=lambda s: last[s], reverse=True):
+        rows = []
+        for grp in ["All counts"] + COUNT_GROUPS:
+            s = pitch_summary(by[season].get(grp, []))
+            if s:
+                rows.append(dict(group=grp, **s))
+        out.append((season, rows))
+    return out
