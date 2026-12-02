@@ -459,6 +459,19 @@ GUIDE += [
         "good": ["No shape far below the team in RV/100."],
     },
     {
+        "key": "running_game", "title": "Running Game Timing", "who": "all",
+        "pages": ["Running Game", "Pitcher Deep Dive"],
+        "shows": "Timed automatically from AWRE game video. Hold = from coming set to the first move. Time to release = "
+                 "first move to the ball leaving his hand. Time to plate = time to release plus ball flight to the "
+                 "catcher (flight estimated until SmartPark velo is in). Tempo = median time from one release to the "
+                 "next to the same batter (Baseball Savant's definition), bases empty vs runners on.",
+        "use": ["Steal defense: time to plate plus the catcher's pop time is what a runner has to beat.",
+                "Hold: varying it keeps runners and hitters from timing you. A narrow hold range = predictable.",
+                "Beta: stretch times are within about 0.05 s of hand timing; hold within about 0.2 s, so read it as a trend."],
+        "good": ["Time to plate around 1.3 s or quicker with runners on.",
+                 "A wide hold range (the pitcher mixes short and long holds)."],
+    },
+    {
         "key": "scoring_chances", "title": "Runs per Scoring Chance", "who": "all",
         "pages": ["Scoring Chances", "Pitcher Deep Dive", "Hitter Profile"],
         "shows": "A scoring chance is a half-inning where a runner got to 2nd or 3rd (or a run scored). R/Chance is the "

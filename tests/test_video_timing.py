@@ -1,0 +1,46 @@
+"""Video pitch timing (Nov 2026): import matching + summary math, no database."""
+from datetime import date
+from types import SimpleNamespace as NS
+
+from services.video_timing_import import align_counts, build_records
+from analytics import video_timing as vt
+
+
+def test_align_counts_skips_missing_pitches():
+    awre = [(1, 0, 0), (2, 1, 0), (3, 1, 1), (4, 0, 0)]
+    gbo = [(10, 0, 0), (11, 1, 0), (12, 1, 1), (13, 2, 1), (14, 0, 0)]   # GBO has one extra pitch
+    assert align_counts(awre, gbo) == {1: 10, 2: 11, 3: 12, 4: 14}
+
+
+def test_build_records_windup_keeps_release_only():
+    rows = [
+        {"game_id": "807577", "log_id": "1", "atbat_id": "5", "inning": "Bot 3", "count": "1-0", "bases": "1B",
+         "pitcher_team": "Pittsburg State University", "pitcher_name": "Cason Long", "pitcher_lefty": "False",
+         "hold_time": "1.7", "time_to_release": "0.97", "time_to_plate": "1.42", "release_s": "8.1",
+         "release_epoch": "1779040700.1", "flight": "0.45", "flight_source": "default"},
+        {"game_id": "807577", "log_id": "2", "atbat_id": "6", "inning": "Top 4", "count": "0-0", "bases": "Empty",
+         "pitcher_team": "Augustana (SD)", "pitcher_name": "", "pitcher_lefty": "True",
+         "hold_time": "3.0", "time_to_release": "1.2", "release_s": "9.0", "flag": "time to release too short: check picture"},
+    ]
+    a, b = build_records(rows, date(2026, 5, 17), "Augustana")
+    assert a["delivery"] == "Stretch" and a["time_to_release"] == 0.97 and a["is_our_pitcher"]
+    assert a["inning_number"] == 3 and a["is_top"] is False and a["balls_before"] == 1
+    assert b["delivery"] == "Windup" and b.get("time_to_release") is None and b.get("hold_time") is None
+    assert b["release_s"] == 9.0 and b["pitcher_throws"] == "L" and b["flag"].startswith("time to release")
+
+
+def _r(ep, ab, on, ttr=None, hold=None, d=date(2026, 5, 17)):
+    return NS(release_epoch=ep, awre_atbat_id=ab, runners_on=on, delivery="Stretch" if on else "Windup",
+              time_to_release=ttr, time_to_plate=(ttr + 0.45) if ttr else None, hold_time=hold,
+              flight_source="default", game_date=d, opponent_name="Augustana")
+
+
+def test_tempo_and_summary():
+    rows = [_r(100, 1, False), _r(115, 1, False), _r(131, 1, False), _r(146, 1, False),
+            _r(300, 2, True, 1.0, 1.5), _r(322, 2, True, 1.1, 2.5), _r(345, 2, True, 0.95, 1.2), _r(369, 2, True, 1.05, 3.0),
+            _r(900, 2, True, 1.0, 2.0)]        # 531 s gap: a break, not tempo
+    s = vt.summarize(rows)
+    assert s["tempo_empty"] == 15.0 and s["tempo_empty_pairs"] == 3
+    assert s["tempo_on"] == 23.0 and s["tempo_on_pairs"] == 3
+    assert s["stretch_pitches"] == 5 and s["time_to_release"] == 1.0 and s["fastest_to_release"] == 0.95
+    assert s["plate_default_flight"] is True and len(s["trend"]) == 1

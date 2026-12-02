@@ -393,6 +393,7 @@ def pitcher_profile_ui():
         ui.output_ui("pp_pitch_type_check_section"),
         ui.output_ui("pp_arsenal_plan_section"),
         ui.output_ui("pp_insights_section"),
+        ui.output_ui("pp_timing_section"),
         ui_helpers.page_footer(),
     )
 
@@ -721,6 +722,8 @@ def pitcher_profile_server(input, output, session, app_state):
                 "Usage & Results": {"results": "Results", "get_ahead": "Get Ahead, Miss Bats",
                                     "sequencing": "Sequencing", "count_leverage": "Count Leverage",
                                     "usage_split": "Usage Split"},
+                # Nov 2026, Ryker: AWRE video timing (gbo-tracker) -- staff + the player's own.
+                "Running game": {"timing": "Running Game Timing"},
                 "Advanced (deep dive)": {"seam_shift": "Seam Shift"},
             }
             # Oct 2026, Ryker: "i don't want guys to see it" -- the
@@ -941,6 +944,33 @@ def pitcher_profile_server(input, output, session, app_state):
                              "command and contact; 100% = identical, categories with no data yet are skipped.",
                              class_="text-muted small", style="margin:6px 0 0;"))
         return ui_helpers.card(*children, title="Closest teammates")
+
+    @render.ui
+    def pp_timing_section():
+        """Running Game Timing view (Nov 2026, Ryker): time to release / time to
+        plate from the stretch, hold and tempo, from AWRE game video
+        (video_pitch_timing, filled by scripts/import_video_timing.py). Staff
+        and the player himself (same self-scoping as every view here)."""
+        if not app_state.is_authenticated():
+            return None
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
+            return None
+        req("pp_view" in input)
+        if input.pp_view() != "timing":
+            return None
+        f = _current_filters()
+        from analytics import video_timing
+        import video_timing_display
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            if pid is None:
+                return None
+            s = video_timing.pitcher_summary(db, pid, f["date_from"], f["date_to"], f["game_id"])
+        finally:
+            db.close()
+        return video_timing_display.pitcher_section(s)
 
     @render.ui
     def pp_release_view():

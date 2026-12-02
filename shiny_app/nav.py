@@ -171,6 +171,10 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             # team offense vs staff + pitcher/hitter scatter. Staff only;
             # lands under "More tools" on the simple coach sidebar.
             NavPage("scoring_chances", "Scoring Chances", "bullseye"),
+            # Nov 2026, Ryker: AWRE video timing (gbo-tracker) -- times to the
+            # plate, holds, tempo; and the queue of pitches the script flagged.
+            NavPage("running_game", "Running Game", "stopwatch"),
+            NavPage("video_timing_review", "Video Timing Review", "list-check"),
             # Oct 2026: research project (S&C tests vs fastball velo/spin) --
             # data checklist + analysis for staff.
             NavPage("research_project", "Research Project", "flask"),

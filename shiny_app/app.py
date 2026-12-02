@@ -74,6 +74,7 @@ from modules import (  # noqa: E402
     player_development, player_game_stats, player_hitting, player_video, player_bullpens,
     analytics, pitcher_game_report, hitter_game_report, bullpen_dashboard,
     pitcher_profile, hitter_profile, pitching_leaderboard, hitting_leaderboard, scoring_chances,
+    running_game, video_timing_review,
     user_management, staff_assignments, hitter_tracking,
     opponent_teams, bullpen_scripts, training_routines, idp, bullpen_tracking,
     game_tracking, command_tracker, roster, player_profile,
@@ -126,6 +127,8 @@ MODULE_UI = {
     "hitter_profile": lambda: hitter_profile.hitter_profile_ui("hitter_profile"),
     "pitching_leaderboard": lambda: pitching_leaderboard.pitching_leaderboard_ui("pitching_leaderboard"),
     "scoring_chances": lambda: scoring_chances.scoring_chances_ui("scoring_chances"),
+    "running_game": lambda: running_game.running_game_ui("running_game"),
+    "video_timing_review": lambda: video_timing_review.video_timing_review_ui("video_timing_review"),
     "arsenal_comparison": lambda: arsenal_comparison.arsenal_comparison_ui("arsenal_comparison"),
     "athlete_performance": lambda: athlete_performance.athlete_performance_ui("athlete_performance"),
     "staff_compensation": lambda: staff_compensation.staff_compensation_ui("staff_compensation"),
@@ -396,6 +399,8 @@ def server(input, output, session):
     hitter_profile.hitter_profile_server("hitter_profile", app_state)
     pitching_leaderboard.pitching_leaderboard_server("pitching_leaderboard", app_state)
     scoring_chances.scoring_chances_server("scoring_chances", app_state)
+    running_game.running_game_server("running_game", app_state)
+    video_timing_review.video_timing_review_server("video_timing_review", app_state)
     arsenal_comparison.arsenal_comparison_server("arsenal_comparison", app_state)
     athlete_performance.athlete_performance_server("athlete_performance", app_state)
     staff_compensation.staff_compensation_server("staff_compensation", app_state)
@@ -484,11 +489,11 @@ _NAV_GROUPS = [
     ("Pitching", ["arm_care", "throwing_workload", "recovery_board", "bullpen_dashboard", "bullpen_tracking", "rapsodo_import"]),
     # ("Hitting", ["hitter_tracking"]) -- removed from the sidebar Oct 2026 (Ryker)
     # Oct 2026 reorganization (Ryker approved): doing the work vs reading it.
-    ("Game Operations", ["game_tracking", "smartpark_import", "data_health", "charter_training"]),
+    ("Game Operations", ["game_tracking", "smartpark_import", "video_timing_review", "data_health", "charter_training"]),
     ("Reports", ["team_game_report", "pitcher_game_report", "pitcher_meeting_report", "hitter_game_report",
                  "hitter_meeting_report", "exit_report", "weekly_report"]),
     # Sept 2026, Ryker: profiles / stats / leaderboards live under Analytics.
-    ("Analytics", ["analytics", "pitcher_profile", "arsenal_comparison", "player_types", "staff_compensation", "hitter_profile", "pitching_leaderboard", "hitting_leaderboard", "scoring_chances"]),
+    ("Analytics", ["analytics", "pitcher_profile", "arsenal_comparison", "player_types", "staff_compensation", "hitter_profile", "pitching_leaderboard", "hitting_leaderboard", "scoring_chances", "running_game"]),
     ("Scouting", ["advance_scouting", "pitch_cards", "opponent_teams"]),
     ("Admin", ["user_management", "staff_assignments", "video_import"]),
     ("Me", ["player_profile", "player_schedule", "player_development", "player_stats", "player_game_stats", "player_hitting", "player_video", "player_bullpens", "pitcher_profile", "pitcher_meeting_report", "weekly_report", "advance_scouting", "hitter_profile", "hitter_meeting_report", "exit_report", "pitching_leaderboard", "hitting_leaderboard"]),
@@ -539,6 +544,8 @@ _ICONS = {
     "hitter_profile": '<path d="M3 17l6-6 4 4 8-8M14 7h7v7"/><circle cx="12" cy="12" r="9"/>',
     "pitching_leaderboard": '<path d="M8 21h8M12 17v4M17 3H7v5a5 5 0 0010 0V3z"/><path d="M5 5H3v2a3 3 0 003 3M19 5h2v2a3 3 0 01-3 3"/>',
     "scoring_chances": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+    "running_game": '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M10 2h4"/>',
+    "video_timing_review": '<path d="M4 6h16M4 12h10M4 18h7"/><path d="M15 17l2 2 4-4"/>',
     "arsenal_comparison": '<circle cx="7" cy="12" r="4"/><circle cx="17" cy="12" r="4"/><path d="M11 12h2"/>',
     "athlete_performance": '<path d="M4 20V10M10 20V4M4 20h16"/><path d="M14 16l3-5 4 2"/>',
     "staff_compensation": '<path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/>',

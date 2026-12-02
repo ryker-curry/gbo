@@ -2703,3 +2703,65 @@ class ValdNameLink(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     player = relationship("Player")
+
+
+# ---------------------------------------------------------------------------
+# Video pitch timing (Nov 2026, Ryker) -- from AWRE game video via gbo-tracker.
+# migrations/migrate_video_timing.py creates the table.
+# ---------------------------------------------------------------------------
+
+class VideoPitchTiming(Base):
+    """One AWRE pitch clip timed from video: hold start (came set), first move,
+    release, and the derived hold time / time to release / time to plate.
+    Times in *_s are seconds into the AWRE clip; release_epoch is wall-clock
+    (for tempo). Windup pitches keep release only (windup first move / hold
+    aren't reliable yet, Nov 27 2026 hand-timing check). review_status:
+    auto (not checked), flagged (script unsure), confirmed, rejected (left out
+    of every stat). is_beta stays TRUE until the accuracy check is extended."""
+    __tablename__ = "video_pitch_timing"
+
+    timing_id = Column(Integer, primary_key=True)
+    awre_game_id = Column(Integer, nullable=False)
+    awre_log_id = Column(BigInteger, nullable=False, unique=True)
+    awre_atbat_id = Column(BigInteger, nullable=True)
+    awre_share_url = Column(String(300), nullable=True)
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="SET NULL"), nullable=True)
+    game_pitch_id = Column(Integer, ForeignKey("game_pitches.game_pitch_id", ondelete="SET NULL"), nullable=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=True)
+    pitcher_name = Column(String(120), nullable=True)
+    pitcher_team = Column(String(120), nullable=True)
+    awre_pitcher_id = Column(Integer, nullable=True)
+    is_our_pitcher = Column(Boolean, nullable=False, default=False)
+    pitcher_throws = Column(String(1), nullable=True)
+    game_date = Column(Date, nullable=False)
+    opponent_name = Column(String(120), nullable=True)
+    inning_number = Column(Integer, nullable=True)
+    is_top = Column(Boolean, nullable=True)
+    outs_before = Column(Integer, nullable=True)
+    balls_before = Column(Integer, nullable=True)
+    strikes_before = Column(Integer, nullable=True)
+    bases = Column(String(12), nullable=True)
+    runners_on = Column(Boolean, nullable=False, default=False)
+    delivery = Column(String(10), nullable=True)
+    hold_start_s = Column(Numeric(7, 3), nullable=True)
+    first_move_s = Column(Numeric(7, 3), nullable=True)
+    release_s = Column(Numeric(7, 3), nullable=True)
+    hold_time = Column(Numeric(6, 3), nullable=True)
+    time_to_release = Column(Numeric(5, 3), nullable=True)
+    flight_s = Column(Numeric(5, 3), nullable=True)
+    flight_source = Column(String(12), nullable=True)
+    time_to_plate = Column(Numeric(5, 3), nullable=True)
+    release_epoch = Column(Numeric(14, 3), nullable=True)
+    release_epoch_synced = Column(Numeric(14, 3), nullable=True)
+    camera = Column(String(20), nullable=True)
+    camera_offset = Column(Numeric(5, 3), nullable=True)
+    leg_lift = Column(Numeric(5, 2), nullable=True)
+    flag = Column(String(80), nullable=True)
+    review_status = Column(String(12), nullable=False, default="auto")
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    model_version = Column(String(20), nullable=True)
+    is_beta = Column(Boolean, nullable=False, default=True)
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
