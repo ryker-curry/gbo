@@ -256,6 +256,110 @@ PLUS_MIN_IP = 15   # Oct 2026 coach pass: plus stats hidden below this
 PLAYER_DEFAULT_VIEW = "overview"
 
 
+def _adv_fmt(v, kind="pct"):
+    if v is None:
+        return "—"
+    if kind == "pct":
+        return f"{v:.1f}%"
+    if kind == "rate3":
+        s_ = f"{v:.3f}"
+        return s_[1:] if s_.startswith("0.") else s_
+    if kind == "signed":
+        return f"{v:+.2f}"
+    if kind == "dec2":
+        return f"{v:.2f}"
+    return str(v)
+
+
+def _adv_table(headers, rows):
+    head = ui.tags.tr(*[ui.tags.th(h, style="text-align:right;" if i else "") for i, h in enumerate(headers)])
+    body = [ui.tags.tr(*[ui.tags.td(c, style="text-align:right;" if i else "") for i, c in enumerate(r)]) for r in rows]
+    return ui.div(ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm"),
+                         class_="table-responsive"), class_="gbo-statline")
+
+
+def _adv_split(pitches):
+    """Strike / whiff / CSW / K% / BB% / wOBA / runs saved for a slice."""
+    line = compute_pitching_line(pitches)
+    n = len(pitches)
+    oc = [p.pitch_outcome for p in pitches]
+    called = sum(o == "Called Strike" for o in oc)
+    whiff = sum(o == "Swing and Miss" for o in oc)
+    swings = sum(o in ("Swing and Miss", "Foul", "In Play") for o in oc)
+    rv = sum(float(p.run_value or 0) for p in pitches)
+    bf = line.get("Batters Faced") or 0
+    return dict(n=n, bf=bf, strike=line.get("Strike %"), whiff=whiff / swings * 100 if swings else None,
+                csw=(called + whiff) / n * 100 if n else None, k=line.get("K %"),
+                bb=line.get("BB") / bf * 100 if bf else None, woba=line.get("wOBA"),
+                oba=line.get("OBA (opponent AVG)"), rs100=-rv / n * 100 if n else None)
+
+
+def _adv_stats_body(db, pid, pitches):
+    line = pitching_line_for(db, pid, pitches)
+    bf = line.get("Batters Faced") or 0
+    k_pct, bb_pct = line.get("K %"), (line.get("BB") / bf * 100 if bf else None)
+    tiles = [
+        ("Batters faced", str(bf)), ("Pitches", str(line.get("Pitches"))),
+        ("K %", _adv_fmt(k_pct)), ("BB %", _adv_fmt(bb_pct)),
+        ("K-BB %", _adv_fmt(k_pct - bb_pct) if k_pct is not None and bb_pct is not None else "—"),
+        ("Strike %", _adv_fmt(line.get("Strike %"))), ("First-pitch strike %", _adv_fmt(line.get("First Pitch Strike %"))),
+        ("Early + ahead %", _adv_fmt(line.get("E+A %"))), ("Leadoff out %", _adv_fmt(line.get("Leadoff Out %"))),
+        ("Opp. AVG", _adv_fmt(line.get("OBA (opponent AVG)"), "rate3")), ("wOBA allowed", _adv_fmt(line.get("wOBA"), "rate3")),
+        ("FIP", _adv_fmt(line.get("FIP"), "dec2")), ("SIERA", _adv_fmt(line.get("SIERA"), "dec2")),
+        ("Pitches / batter", _adv_fmt(line.get("Pitches/BF"), "dec2")),
+        ("Runs saved / 100", _adv_fmt(-line["Avg RV Allowed/Pitch"] * 100, "signed") if line.get("Avg RV Allowed/Pitch") is not None else "—"),
+    ]
+    tile_ui = ui.div(*[ui.div(ui.div(v, style="font-size:20px;font-weight:700;"), ui.div(t, class_="text-muted small"),
+                              style="border:1px solid var(--gbo-border);border-radius:8px;padding:8px 12px;min-width:120px;")
+                       for t, v in tiles], style="display:flex;flex-wrap:wrap;gap:8px;")
+    # by pitch type
+    pt_rows = []
+    for r in compute_pitch_type_breakdown(pitches):
+        pt_rows.append([r.get("Pitch Type"), r.get("Total Pitches"), _adv_fmt(r.get("Pitch Usage %")),
+                        _adv_fmt(r.get("Strike %")), _adv_fmt(r.get("Whiff %")), _adv_fmt(r.get("SwStr %")),
+                        _adv_fmt(r.get("CSW %")), _adv_fmt(r.get("Putaway %")), _adv_fmt(r.get("Ground Ball %")),
+                        _adv_fmt(r.get("Dominance %")),
+                        _adv_fmt(-r["RV/100"], "signed") if r.get("RV/100") is not None else "—"])
+    # by batter hand
+    hand_rows = []
+    for label, h in (("vs RHH", "R"), ("vs LHH", "L")):
+        sl = [p for p in pitches if p.opponent_hand == h]
+        if sl:
+            d = _adv_split(sl)
+            hand_rows.append([label, d["n"], d["bf"], _adv_fmt(d["strike"]), _adv_fmt(d["whiff"]), _adv_fmt(d["csw"]),
+                              _adv_fmt(d["k"]), _adv_fmt(d["bb"]), _adv_fmt(d["oba"], "rate3"), _adv_fmt(d["woba"], "rate3"),
+                              _adv_fmt(d["rs100"], "signed")])
+    # by count
+    import career_development as cd
+    groups = {}
+    for p in pitches:
+        if p.balls_before is None or p.strikes_before is None:
+            continue
+        for g in cd._count_groups(p.balls_before, p.strikes_before):
+            groups.setdefault(g, []).append(p)
+    count_rows = []
+    for g in cd.COUNT_GROUPS:
+        s_ = cd.pitch_summary(groups.get(g, []))
+        if s_:
+            count_rows.append([g, s_["pitches"], _adv_fmt(s_["strike_pct"]), _adv_fmt(s_["whiff_pct"]),
+                               _adv_fmt(s_["csw_pct"]), _adv_fmt(s_["rs100"], "signed")])
+    note = ui.p("Built only from the charted pitch log (count, result, runners, batter hand), so it works for every "
+                "season, including ones with no Rapsodo or SmartPark. Charted games only; Whiff % is whiffs over swings, "
+                "CSW % is called strikes plus whiffs over pitches, runs saved is higher when better.",
+                class_="text-muted small")
+    return ui_helpers.card(
+        note, tile_ui,
+        ui.p(ui.strong("By pitch type"), style="margin:14px 0 4px;"),
+        _adv_table(["Pitch", "Pitches", "Usage", "Strike %", "Whiff %", "SwStr %", "CSW %", "Putaway %", "GB %",
+                    "Dominance %", "Runs saved /100"], pt_rows),
+        ui.p(ui.strong("By batter hand"), style="margin:14px 0 4px;") if hand_rows else None,
+        _adv_table(["Batters", "Pitches", "BF", "Strike %", "Whiff %", "CSW %", "K %", "BB %", "Opp. AVG", "wOBA",
+                    "Runs saved /100"], hand_rows) if hand_rows else None,
+        ui.p(ui.strong("By count"), style="margin:14px 0 4px;"),
+        _adv_table(["Count", "Pitches", "Strike %", "Whiff %", "CSW %", "Runs saved /100"], count_rows),
+        title="Advanced Stats (charted games)")
+
+
 @module.ui
 def pitcher_profile_ui():
     return ui.div(
@@ -271,6 +375,7 @@ def pitcher_profile_ui():
         # controls which one does anything.
         ui.output_ui("pp_view_picker"),
         ui.output_ui("pp_overview_section"),
+        ui.output_ui("pp_adv_stats_section"),
         ui.output_ui("pp_outperform"),
         ui.output_ui("pp_release_comps"),
         ui.output_ui("pp_release_view"),
@@ -474,17 +579,22 @@ def pitcher_profile_server(input, output, session, app_state):
             # Season picker (Dec 2026, spring 2026 import): only seasons
             # this pitcher has games in, newest first; defaults to the
             # newest so spring 2026 and fall ball don't blend together.
-            season_ids = {g.season_id for g in games if g.season_id is not None}
-            seasons = db.query(Season).filter(Season.season_id.in_(season_ids)).all() if season_ids else []
-            last_game = {sid: max(g.game_date for g in games if g.season_id == sid) for sid in season_ids}
-            seasons.sort(key=lambda s_: last_game[s_.season_id], reverse=True)
-            season_choices = {str(s_.season_id): s_.season_name for s_ in seasons}
+            # Dec 2026, Ryker: every season is listed (Fall 2026, Spring
+            # 2026, Spring 2027, ...), newest first, so each one stays
+            # separate; it opens on the newest one he actually pitched in.
+            played = {g.season_id for g in games if g.season_id is not None}
+            seasons = db.query(Season).all()
+            first_game = dict(db.query(Game.season_id, func.min(Game.game_date)).group_by(Game.season_id).all())
+            seasons.sort(key=lambda s_: s_.start_date or first_game.get(s_.season_id) or date.min, reverse=True)
+            season_choices = {str(s_.season_id): s_.season_name + ("" if s_.season_id in played else " (no games yet)")
+                              for s_ in seasons}
             season_choices["__range__"] = "Custom dates (From/To)"
+            default_season = next((str(s_.season_id) for s_ in seasons if s_.season_id in played), "__range__")
         finally:
             db.close()
 
         return ui.layout_columns(
-            ui.input_select("pp_season", "Season", choices=season_choices),
+            ui.input_select("pp_season", "Season", choices=season_choices, selected=default_season),
             ui.input_select("pp_game_select", "Game", choices=game_choices),
             ui.input_date("pp_date_from", "From", value=date.today() - timedelta(days=365)),
             ui.input_date("pp_date_to", "To", value=date.today()),
@@ -494,10 +604,15 @@ def pitcher_profile_server(input, output, session, app_state):
         )
 
     def _season_dates(season_id):
-        """(first, last) game date of a season, or (None, None)."""
+        """(first, last) date of a season: its own start/end when set,
+        else its first/last game. (None, None) if neither."""
         db = get_session()
         try:
-            return db.query(func.min(Game.game_date), func.max(Game.game_date)).filter(Game.season_id == season_id).one()
+            s_ = db.query(Season).filter(Season.season_id == season_id).first()
+            g0, g1 = db.query(func.min(Game.game_date), func.max(Game.game_date)).filter(Game.season_id == season_id).one()
+            d0 = min(x for x in (s_.start_date if s_ else None, g0) if x) if (g0 or (s_ and s_.start_date)) else None
+            d1 = max(x for x in (s_.end_date if s_ else None, g1) if x) if (g1 or (s_ and s_.end_date)) else None
+            return d0, d1
         finally:
             db.close()
 
@@ -592,14 +707,14 @@ def pitcher_profile_server(input, output, session, app_state):
                 game_id=f["game_id"], game_linked_only=True,
             )
             if not game_pitches and not rapsodo_pitches:
-                return None
+                return ui_helpers.empty_state("No charted games or Rapsodo pitches for him in this season yet.")
             # Oct 2026 reorganization (Ryker approved): grouped menu (optgroups);
             # the view keys themselves are unchanged.
             # Oct 2026 coach-usability pass (Ryker): a plain-language Coach
             # Summary opens first; research-grade views sit under Advanced.
             view_choices = {
                 "Start here": {"summary": "Coach Summary"},
-                "Summary": {"overview": "Overview (grades)", "trends": "Trends"},
+                "Summary": {"overview": "Overview (grades)", "adv_stats": "Advanced Stats (charted games)", "trends": "Trends"},
                 "Stuff & Shape": {"release": "Release Point", "metrics": "Metrics (Physical Profile)", "arsenal": "Arsenal",
                                   "arsenal_plan": "Arsenal Plan"},
                 "Command": {"command": "Command & Execution", "zone": "Zone"},
@@ -619,6 +734,10 @@ def pitcher_profile_server(input, output, session, app_state):
                 # it's written for staff. They open on Overview instead.
                 view_choices.pop("Start here", None)
                 default_view = PLAYER_DEFAULT_VIEW
+            # Dec 2026, Ryker: no Rapsodo/SmartPark for this window (e.g.
+            # spring 2026) -> open on the stats that only need the pitch log.
+            if not rapsodo_pitches:
+                default_view = "adv_stats"
             pending = _take_pending_view()
             if pending == "summary" and app_state.role_name() == "Player":
                 pending = None
@@ -680,6 +799,34 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.event(input.pp_glossary_arsenal)
     def _pp_show_arsenal_glossary():
         ui.modal_show(ui_helpers.glossary_modal("Arsenal Glossary", glossary_content.ARSENAL))
+
+    @render.ui
+    def pp_adv_stats_section():
+        """Dec 2026, Ryker: advanced stats that need only the charted pitch
+        log (count, result, runners, batter hand) -- no Rapsodo/SmartPark --
+        so seasons like spring 2026 still get the full picture."""
+        if not app_state.is_authenticated():
+            return None
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
+            return None
+        req("pp_view" in input)
+        if input.pp_view() != "adv_stats":
+            return None
+        f = _current_filters()
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            if pid is None:
+                return None
+            pitches = [p for p in (profile_queries.get_pitcher_profile_pitches(
+                db, pid, date_from=f["date_from"], date_to=f["date_to"], pitch_type=f["pitch_type"],
+                game_scope=f["game_scope"], game_id=f["game_id"]) or []) if getattr(p, "is_pitch", True) is not False]
+            if not pitches:
+                return ui_helpers.card(ui_helpers.empty_state("No charted game pitches in this window."))
+            return _adv_stats_body(db, pid, pitches)
+        finally:
+            db.close()
 
     @render.ui
     def pp_outperform():
