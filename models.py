@@ -2315,6 +2315,37 @@ class GameBoxScore(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class GamePitchingOfficial(Base):
+    """Official runs / earned runs charged to one pitcher in one game, from
+    the school's box score (Dec 2026, Ryker: "make sure runs and unearned
+    runs match up between gbo and pitt state baseball stats"). When a row
+    exists, game_stats.game_run_charges() uses it instead of its own replay,
+    so R, ER, unearned runs and ERA match the official stats exactly. First
+    loaded for spring 2026 (charting sheets never marked earned/unearned).
+    migrations/migrate_game_pitching_official.py"""
+    __tablename__ = "game_pitching_official"
+
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="CASCADE"), primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), primary_key=True)
+    runs = Column(Integer, nullable=False)
+    earned_runs = Column(Integer, nullable=False)
+    ip_outs = Column(Integer, nullable=True)   # innings as outs; used for games with no charted pitches
+    # Full official line (used for games with no charted pitches, so season totals match):
+    h = Column(Integer, nullable=True)
+    bb = Column(Integer, nullable=True)
+    so = Column(Integer, nullable=True)
+    hbp = Column(Integer, nullable=True)
+    ibb = Column(Integer, nullable=True)
+    ab = Column(Integer, nullable=True)
+    bf = Column(Integer, nullable=True)
+    np = Column(Integer, nullable=True)
+    wp = Column(Integer, nullable=True)
+    bk = Column(Integer, nullable=True)
+    hr = Column(Integer, nullable=True)
+    source_url = Column(String(300), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class AppError(Base):
     """One row per unhandled error a user hit in the app (Oct 2026, Ryker
     approved error alerts -- see error_log.py). fingerprint groups the same

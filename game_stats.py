@@ -22,7 +22,7 @@ function's docstring.
 """
 
 from sqlalchemy.orm import joinedload, contains_eager
-from models import GamePitch, Game, GameForcedHalfInningEnd, GameRunnerEvent, Player, OpponentPlayer
+from models import GamePitch, Game, GameForcedHalfInningEnd, GameRunnerEvent, Player, OpponentPlayer, GamePitchingOfficial
 from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES
 from strike_zone import is_in_zone, classify_attack_zone, pitch_hit_spot, zone_whiff_counts
 from field_location import classify_spray_direction
@@ -349,6 +349,8 @@ def get_runner_event_outs(session, player_id, season_id=None, game_id=None):
 #     fielder's choice the batter takes the place (and the charge) of the
 #     runner who was put out, as the scoring rules say.
 #   - pickoff / caught-stealing outs -> the pitcher on the mound (IP).
+#   - OFFICIAL LINES (Dec 2026): if game_pitching_official has a row for a
+#     pitcher/game, its R and ER replace the replay's (box score is final).
 # ---------------------------------------------------------------------------
 EARNED_RUNNER_EVENTS = {"Wild Pitch", "Stolen Base", "Balk", "Defensive Indifference", "Advanced on Throw"}
 REACH_OUTCOMES = {"1B", "2B", "3B", "BB", "IBB", "HBP", "E", "FC"}
@@ -444,7 +446,87 @@ def game_run_charges(session, game_ids):
                     charge(gid, who if who is not None else pid, earned=e.event_type in EARNED_RUNNER_EVENTS)
                 elif e.to_base in (1, 2, 3):
                     runners[e.to_base] = who if who is not None else pid
+    # Dec 2026: an official box-score line wins over the replay for that
+    # pitcher/game (R and ER exactly as the school scored them).
+    for o in session.query(GamePitchingOfficial).filter(GamePitchingOfficial.game_id.in_(game_ids)).all():
+        c = out[(o.game_id, o.player_id)]
+        c["runs"], c["er"] = o.runs, o.earned_runs
     return out
+
+
+OFFICIAL_COUNT_FIELDS = ("h", "bb", "so", "hbp", "ibb", "ab", "bf", "np", "wp", "bk", "hr")
+
+
+def official_only_line(session, pairs):
+    """Dec 2026 (Ryker: season totals must match the school's stats, "pull all
+    stats from game just won't have pitch data"): totals from official
+    box-score lines (game_pitching_official) for games a pitcher worked that
+    have NO charted pitches in GBO (e.g. spring 2026's Washburn series and
+    MIAA tournament). Only for multi-game views: for each pitcher in `pairs`
+    ({(game_id, pitcher_id)}), official-only games in the same season(s) and
+    inside the date span of the games shown. Returns {"runs", "er", "outs",
+    "games", h/bb/so/... from OFFICIAL_COUNT_FIELDS} (blank fields count 0)."""
+    tot = {"runs": 0, "er": 0, "outs": 0, "games": 0, **{f: 0 for f in OFFICIAL_COUNT_FIELDS}}
+    game_ids = {g for g, _p in pairs}
+    if len(game_ids) < 2:
+        return tot
+    games = session.query(Game.game_id, Game.season_id, Game.game_date).filter(Game.game_id.in_(game_ids)).all()
+    seasons = {sid for _g, sid, _d in games if sid is not None}
+    if not seasons:
+        return tot
+    d0, d1 = min(d for _g, _s, d in games), max(d for _g, _s, d in games)
+    pids = {pid for _g, pid in pairs if pid is not None}
+    rows = (session.query(GamePitchingOfficial)
+            .join(Game, Game.game_id == GamePitchingOfficial.game_id)
+            .filter(GamePitchingOfficial.player_id.in_(pids), Game.season_id.in_(seasons),
+                    Game.game_date >= d0, Game.game_date <= d1)
+            .all()) if pids else []
+    for o in rows:
+        if (o.game_id, o.player_id) in pairs:
+            continue
+        if session.query(GamePitch.game_pitch_id).filter(GamePitch.game_id == o.game_id).first() is not None:
+            continue        # a charted game he isn't part of in this view (e.g. a filter) -- leave it out
+        tot["runs"] += o.runs; tot["er"] += o.earned_runs; tot["outs"] += o.ip_outs or 0; tot["games"] += 1
+        for f in OFFICIAL_COUNT_FIELDS:
+            tot[f] += getattr(o, f) or 0
+    return tot
+
+
+def official_only_extras(session, pairs):
+    """(runs, earned_runs, outs) part of official_only_line()."""
+    t = official_only_line(session, pairs)
+    return t["runs"], t["er"], t["outs"]
+
+
+def _add_official_counts(line, t):
+    """Fold official-only games' counting stats into a pitching line and
+    recompute the rates built from them. IP / R / ER are already in `line`
+    (they came in through the extras). HR is only added where the box
+    score gave it."""
+    if not t.get("games"):
+        return line
+    ip = line.get("IP (decimal)") or 0
+    line["Batters Faced"] = (line.get("Batters Faced") or 0) + t["bf"]
+    line["Pitches"] = (line.get("Pitches") or 0) + t["np"]
+    line["K"] = (line.get("K") or 0) + t["so"]
+    line["BB"] = (line.get("BB") or 0) + t["bb"]
+    line["HBP"] = (line.get("HBP") or 0) + t["hbp"]
+    line["H Allowed"] = line["Hits"] = (line.get("H Allowed") or 0) + t["h"]
+    line["HR Allowed"] = (line.get("HR Allowed") or 0) + t["hr"]
+    line["AB"] = (line.get("AB") or 0) + t["ab"]
+    bf, k, bb, hbp, h, hr = line["Batters Faced"], line["K"], line["BB"], line["HBP"], line["H Allowed"], line["HR Allowed"]
+    ibb = line.get("IBB") or 0
+    line["K %"] = _rate(k, bf)
+    line["K/9"] = round(k * 9 / ip, 2) if ip else None
+    line["BB/9"] = round(bb * 9 / ip, 2) if ip else None
+    line["HR/9"] = round(hr * 9 / ip, 2) if ip else None
+    line["K/BB"] = round(k / bb, 2) if bb else None
+    line["WHIP"] = round((bb + ibb + h) / ip, 2) if ip else None
+    line["OBA (opponent AVG)"] = round(h / line["AB"], 3) if line["AB"] else None
+    line["FIP"] = round((13 * hr + 3 * (bb + hbp) - 2 * k) / ip + FIP_CONSTANT, 2) if ip else None
+    line["Pitches/BF"] = round(line["Pitches"] / bf, 2) if bf else None
+    line["Official-only games"] = t["games"]
+    return line
 
 
 def get_pitching_extras_for_pitches(session, player_id, pitches):
@@ -471,7 +553,8 @@ def get_pitching_extras_for_pitches(session, player_id, pitches):
         outs += c["outs"]
     extra_er = er - own_er
     extra_unearned = (runs - er) - (own_runs - own_er)
-    return extra_er, outs, extra_unearned
+    o_r, o_er, o_outs = official_only_extras(session, {(g, player_id) for g in game_ids})
+    return extra_er + o_er, outs + o_outs, extra_unearned + (o_r - o_er)
 
 
 def extras_for_pitch_set(session, pitches):
@@ -488,7 +571,8 @@ def extras_for_pitch_set(session, pitches):
         c = charges.get(pair)
         if c:
             runs += c["runs"]; er += c["er"]; own_runs += c["own_runs"]; own_er += c["own_er"]; outs += c["outs"]
-    return er - own_er, outs, (runs - er) - (own_runs - own_er)
+    o_r, o_er, o_outs = official_only_extras(session, pairs)
+    return er - own_er + o_er, outs + o_outs, (runs - er) - (own_runs - own_er) + (o_r - o_er)
 
 
 def pitching_line_for(session, player_id, pitches):
@@ -498,6 +582,8 @@ def pitching_line_for(session, player_id, pitches):
     xer, xouts, xue = get_pitching_extras_for_pitches(session, player_id, pitches)
     line = compute_pitching_line(pitches, extra_earned_runs=xer, extra_outs=xouts, extra_unearned_runs=xue)
     line["SB Allowed"], line["CS Allowed"] = sb_cs_allowed_for(session, pitches)
+    game_ids = {p.game_id for p in pitches if getattr(p, "game_id", None) is not None}
+    _add_official_counts(line, official_only_line(session, {(g, player_id) for g in game_ids}))
     return line
 
 
