@@ -110,6 +110,7 @@ import plotly.graph_objects as go
 from visualizations.chart_theme import apply_gbo_theme
 import glossary_content
 from pitch_type_config import get_pitch_color, FASTBALL_TYPES
+from analytics import adv_stats
 from analytics import fastball_shape, pitch_class, command_lanes
 import command_lanes_display
 import velo_fade_display
@@ -256,6 +257,47 @@ PLUS_MIN_IP = 15   # Oct 2026 coach pass: plus stats hidden below this
 PLAYER_DEFAULT_VIEW = "overview"
 
 
+ADV_CSS = """
+.gbo-adv { display: grid; gap: 16px; }
+.gbo-adv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.gbo-adv-title { font-family: var(--gbo-display); font-size: 1.5rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; line-height: 1; }
+.gbo-adv-sub { color: var(--gbo-text-muted); font-size: .8rem; }
+.gbo-adv-hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.gbo-adv-kpi { background: var(--gbo-bg-raised); border: 1px solid var(--gbo-border); border-radius: 10px; padding: 12px 14px; }
+.gbo-adv-kpi-label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--gbo-text-muted); }
+.gbo-adv-kpi-value { font-family: var(--gbo-display); font-size: 2.1rem; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px; }
+.gbo-adv-delta { font-size: .72rem; font-weight: 600; }
+.gbo-adv-delta.up { color: var(--gbo-status-good, #1F7A4C); } .gbo-adv-delta.down { color: var(--gbo-status-flag, #B83C2C); } .gbo-adv-delta.flat { color: var(--gbo-text-muted); }
+.gbo-adv-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1000px) { .gbo-adv-two { grid-template-columns: 1fr; } }
+.gbo-adv-badge { border-radius: 999px; padding: 2px 8px; font-family: var(--gbo-display); font-size: .78rem; font-weight: 700; }
+.gbo-adv-pct .gbo-pctbar-row { padding: 9px 2px; }
+.gbo-adv-pct .gbo-pctbar-label { flex-basis: 132px; }
+.gbo-adv-pct .gbo-pctbar-raw { flex-basis: 56px; }
+.gbo-adv-chg { flex: 0 0 74px; text-align: right; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gbo-adv-take li { margin-bottom: 6px; line-height: 1.4; }
+.gbo-adv-take li b { color: var(--gbo-text); }
+.gbo-adv-tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.gbo-adv-tbl th { font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--gbo-text-muted); padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--gbo-border); white-space: nowrap; }
+.gbo-adv-tbl th:first-child, .gbo-adv-tbl td:first-child { text-align: left; }
+.gbo-adv-tbl td { padding: 7px 6px; white-space: nowrap; text-align: right; border-bottom: 1px solid var(--gbo-border); font-family: var(--gbo-mono); font-size: .82rem; }
+.gbo-adv-tbl td:first-child { font-family: var(--gbo-font); font-weight: 600; }
+.gbo-adv-tbl tr.total td { font-weight: 700; border-bottom: 0; }
+.gbo-adv-heat { border-radius: 6px; padding: 3px 6px; display: inline-block; min-width: 52px; }
+.gbo-adv-usage { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.gbo-adv-usage-bar { height: 6px; border-radius: 3px; }
+.gbo-adv-grid { display: grid; grid-template-columns: 34px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+.gbo-adv-axis { font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--gbo-text-muted); display: flex; align-items: center; justify-content: center; }
+.gbo-adv-cell { border-radius: 8px; padding: 8px 10px; border: 1px solid var(--gbo-border); min-height: 86px; }
+.gbo-adv-cell-count { font-family: var(--gbo-display); font-size: 1.15rem; font-weight: 700; line-height: 1; }
+.gbo-adv-cell-n { font-size: .7rem; opacity: .8; }
+.gbo-adv-mix { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 6px 0 4px; background: var(--gbo-bg-raised); }
+.gbo-adv-cell-rates { font-size: .74rem; font-weight: 600; }
+.gbo-adv-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: .74rem; color: var(--gbo-text-2); margin-bottom: 8px; }
+.gbo-adv-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+"""
+
+
 def _adv_fmt(v, kind="pct"):
     if v is None:
         return "—"
@@ -271,93 +313,207 @@ def _adv_fmt(v, kind="pct"):
     return str(v)
 
 
-def _adv_table(headers, rows):
-    head = ui.tags.tr(*[ui.tags.th(h, style="text-align:right;" if i else "") for i, h in enumerate(headers)])
-    body = [ui.tags.tr(*[ui.tags.td(c, style="text-align:right;" if i else "") for i, c in enumerate(r)]) for r in rows]
-    return ui.div(ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm"),
-                         class_="table-responsive"), class_="gbo-statline")
+def _adv_delta(delta, direction, kind):
+    """(text, css class) for a change vs last season; None if no prior."""
+    if delta is None:
+        return None
+    tiny = abs(delta) < (0.0005 if kind == "rate3" else 0.05)
+    if tiny:
+        return "no change", "flat"
+    better = (delta > 0) == (direction > 0)
+    if kind == "rate3":
+        txt = f"{delta:+.3f}".replace("0.", ".")
+    else:
+        txt = f"{delta:+.1f}" + (" pts" if kind == "pct" else "")
+    return ("▲ " if delta > 0 else "▼ ") + txt, "up" if better else "down"
 
 
-def _adv_split(pitches):
-    """Strike / whiff / CSW / K% / BB% / wOBA / runs saved for a slice."""
-    line = compute_pitching_line(pitches)
-    n = len(pitches)
-    oc = [p.pitch_outcome for p in pitches]
-    called = sum(o == "Called Strike" for o in oc)
-    whiff = sum(o == "Swing and Miss" for o in oc)
-    swings = sum(o in ("Swing and Miss", "Foul", "In Play") for o in oc)
-    rv = sum(float(p.run_value or 0) for p in pitches)
-    bf = line.get("Batters Faced") or 0
-    return dict(n=n, bf=bf, strike=line.get("Strike %"), whiff=whiff / swings * 100 if swings else None,
-                csw=(called + whiff) / n * 100 if n else None, k=line.get("K %"),
-                bb=line.get("BB") / bf * 100 if bf else None, woba=line.get("wOBA"),
-                oba=line.get("OBA (opponent AVG)"), rs100=-rv / n * 100 if n else None)
+def _adv_badge(pct):
+    if pct is None:
+        return None
+    fill, text = ui_helpers.percentile_color(pct)
+    return ui.span(str(pct), class_="gbo-adv-badge", style=f"background:{fill};color:{text};",
+                   title=f"{pct}th percentile on the staff")
 
 
-def _adv_stats_body(db, pid, pitches):
-    line = pitching_line_for(db, pid, pitches)
-    bf = line.get("Batters Faced") or 0
-    k_pct, bb_pct = line.get("K %"), (line.get("BB") / bf * 100 if bf else None)
-    tiles = [
-        ("Batters faced", str(bf)), ("Pitches", str(line.get("Pitches"))),
-        ("K %", _adv_fmt(k_pct)), ("BB %", _adv_fmt(bb_pct)),
-        ("K-BB %", _adv_fmt(k_pct - bb_pct) if k_pct is not None and bb_pct is not None else "—"),
-        ("Strike %", _adv_fmt(line.get("Strike %"))), ("First-pitch strike %", _adv_fmt(line.get("First Pitch Strike %"))),
-        ("Early + ahead %", _adv_fmt(line.get("E+A %"))), ("Leadoff out %", _adv_fmt(line.get("Leadoff Out %"))),
-        ("Opp. AVG", _adv_fmt(line.get("OBA (opponent AVG)"), "rate3")), ("wOBA allowed", _adv_fmt(line.get("wOBA"), "rate3")),
-        ("FIP", _adv_fmt(line.get("FIP"), "dec2")), ("SIERA", _adv_fmt(line.get("SIERA"), "dec2")),
-        ("Pitches / batter", _adv_fmt(line.get("Pitches/BF"), "dec2")),
-        ("Runs saved / 100", _adv_fmt(-line["Avg RV Allowed/Pitch"] * 100, "signed") if line.get("Avg RV Allowed/Pitch") is not None else "—"),
-    ]
-    tile_ui = ui.div(*[ui.div(ui.div(v, style="font-size:20px;font-weight:700;"), ui.div(t, class_="text-muted small"),
-                              style="border:1px solid var(--gbo-border);border-radius:8px;padding:8px 12px;min-width:120px;")
-                       for t, v in tiles], style="display:flex;flex-wrap:wrap;gap:8px;")
-    # by pitch type
-    pt_rows = []
-    for r in compute_pitch_type_breakdown(pitches):
-        pt_rows.append([r.get("Pitch Type"), r.get("Total Pitches"), _adv_fmt(r.get("Pitch Usage %")),
-                        _adv_fmt(r.get("Strike %")), _adv_fmt(r.get("Whiff %")), _adv_fmt(r.get("SwStr %")),
-                        _adv_fmt(r.get("CSW %")), _adv_fmt(r.get("Putaway %")), _adv_fmt(r.get("Ground Ball %")),
-                        _adv_fmt(r.get("Dominance %")),
-                        _adv_fmt(-r["RV/100"], "signed") if r.get("RV/100") is not None else "—"])
-    # by batter hand
-    hand_rows = []
-    for label, h in (("vs RHH", "R"), ("vs LHH", "L")):
-        sl = [p for p in pitches if p.opponent_hand == h]
-        if sl:
-            d = _adv_split(sl)
-            hand_rows.append([label, d["n"], d["bf"], _adv_fmt(d["strike"]), _adv_fmt(d["whiff"]), _adv_fmt(d["csw"]),
-                              _adv_fmt(d["k"]), _adv_fmt(d["bb"]), _adv_fmt(d["oba"], "rate3"), _adv_fmt(d["woba"], "rate3"),
-                              _adv_fmt(d["rs100"], "signed")])
-    # by count
-    import career_development as cd
-    groups = {}
-    for p in pitches:
-        if p.balls_before is None or p.strikes_before is None:
+def _adv_sw(t):
+    return ui.span(class_="gbo-adv-sw", style=f"background:{get_pitch_color(t)};")
+
+
+def _adv_hero(mine, prev, pct):
+    keys = ["kbb_pct", "csw_pct", "whiff_pct", "woba", "rs100"]
+    meta = {m[0]: m for m in adv_stats.METRICS}
+    tiles = []
+    for k in keys:
+        _, lab, kind, direction = meta[k]
+        v = mine.get(k)
+        if v is None:
             continue
-        for g in cd._count_groups(p.balls_before, p.strikes_before):
-            groups.setdefault(g, []).append(p)
-    count_rows = []
-    for g in cd.COUNT_GROUPS:
-        s_ = cd.pitch_summary(groups.get(g, []))
-        if s_:
-            count_rows.append([g, s_["pitches"], _adv_fmt(s_["strike_pct"]), _adv_fmt(s_["whiff_pct"]),
-                               _adv_fmt(s_["csw_pct"]), _adv_fmt(s_["rs100"], "signed")])
-    note = ui.p("Built only from the charted pitch log (count, result, runners, batter hand), so it works for every "
-                "season, including ones with no Rapsodo or SmartPark. Charted games only; Whiff % is whiffs over swings, "
-                "CSW % is called strikes plus whiffs over pitches, runs saved is higher when better.",
-                class_="text-muted small")
-    return ui_helpers.card(
-        note, tile_ui,
-        ui.p(ui.strong("By pitch type"), style="margin:14px 0 4px;"),
-        _adv_table(["Pitch", "Pitches", "Usage", "Strike %", "Whiff %", "SwStr %", "CSW %", "Putaway %", "GB %",
-                    "Dominance %", "Runs saved /100"], pt_rows),
-        ui.p(ui.strong("By batter hand"), style="margin:14px 0 4px;") if hand_rows else None,
-        _adv_table(["Batters", "Pitches", "BF", "Strike %", "Whiff %", "CSW %", "K %", "BB %", "Opp. AVG", "wOBA",
-                    "Runs saved /100"], hand_rows) if hand_rows else None,
-        ui.p(ui.strong("By count"), style="margin:14px 0 4px;"),
-        _adv_table(["Count", "Pitches", "Strike %", "Whiff %", "CSW %", "Runs saved /100"], count_rows),
-        title="Advanced Stats (charted games)")
+        d = _adv_delta(v - prev[k], direction, kind) if prev and prev.get(k) is not None else None
+        tiles.append(ui.div(
+            ui.div(lab, class_="gbo-adv-kpi-label"),
+            ui.div(_adv_fmt(v, kind), _adv_badge(pct.get(k)), class_="gbo-adv-kpi-value"),
+            ui.div(d[0] + " vs last season", class_=f"gbo-adv-delta {d[1]}") if d else None,
+            class_="gbo-adv-kpi"))
+    return ui.div(*tiles, class_="gbo-adv-hero")
+
+
+def _adv_percentile_panel(mine, prev, pct, pool):
+    """Savant-style percentile sliders: label, colored track + badge, value, change."""
+    rows = [ui.div(ui.div("", class_="gbo-pctbar-label"), ui.div("Staff percentile", class_="gbo-pctbar-header-pct"),
+                   ui.div("Value", class_="gbo-pctbar-header-raw"),
+                   ui.div("vs last season" if prev else "", class_="gbo-adv-chg gbo-pctbar-header-raw"),
+                   class_="gbo-pctbar-row gbo-pctbar-header")]
+    for mid, lab, kind, direction in adv_stats.METRICS:
+        v = mine.get(mid)
+        if v is None:
+            continue
+        d = _adv_delta(v - prev[mid], direction, kind) if prev and prev.get(mid) is not None else None
+        p = pct.get(mid)
+        if p is None:
+            track = ui.div("—", class_="gbo-pctbar-empty", style="margin:0 18px;")
+        else:
+            fill, text = ui_helpers.percentile_color(p)
+            track = ui.div(ui.div(class_="gbo-pctbar-fill", style=f"width:{p}%;background:{fill};"),
+                           ui.div(str(p), class_="gbo-pctbar-badge", style=f"left:{p}%;background:{fill};color:{text};"),
+                           class_="gbo-pctbar-track")
+        rows.append(ui.div(ui.div(lab, class_="gbo-pctbar-label"), track,
+                           ui.div(_adv_fmt(v, kind), class_="gbo-pctbar-raw"),
+                           ui.div(d[0] if d else "", class_=f"gbo-adv-chg gbo-adv-delta {d[1] if d else ''}"),
+                           class_="gbo-pctbar-row"))
+    cap = (f"Against {pool} staff pitchers in the same window. Red = better than most, blue = worse."
+           if pct else "Staff ranks need at least 3 other pitchers with 40+ pitches in this window.")
+    return ui_helpers.card(ui.div(*rows, class_="gbo-pctbar-group gbo-adv-pct"), ui.p(cap, class_="text-muted small", style="margin:8px 0 0;"),
+                           title="Percentile rankings")
+
+
+def _adv_takeaways(notes):
+    if not notes:
+        return None
+    return ui_helpers.card(ui.tags.ul(*[ui.tags.li(t) for t in notes], class_="gbo-adv-take", style="margin:0;padding-left:18px;"),
+                           title="What stands out")
+
+
+def _adv_split_table(rows, first_header=""):
+    head = ui.tags.tr(*[ui.tags.th(h) for h in [first_header, "#", "BF", "Strike", "Whiff", "K %", "BB %", "AVG", "wOBA"]])
+    body = [ui.tags.tr(ui.tags.td(lab), ui.tags.td(m["pitches"]), ui.tags.td(m["bf"]), ui.tags.td(_adv_fmt(m["strike_pct"])),
+                       ui.tags.td(_adv_fmt(m["whiff_pct"])), ui.tags.td(_adv_fmt(m["k_pct"])), ui.tags.td(_adv_fmt(m["bb_pct"])),
+                       ui.tags.td(_adv_fmt(m["oba"], "rate3")), ui.tags.td(_adv_fmt(m["woba"], "rate3"))) for lab, m in rows]
+    return ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="gbo-adv-tbl"), class_="table-responsive")
+
+
+def _adv_arsenal(breakdown, type_pct):
+    """Pitch arsenal: usage bar + cells shaded by his staff percentile for
+    that same pitch type (red = better than the staff's version)."""
+    cols = [("Strike %", "Strike %", "pct", 1), ("Whiff %", "Whiff %", "pct", 1), ("CSW %", "CSW %", "pct", 1),
+            ("Putaway %", "Putaway %", "pct", 1), ("Ground Ball %", "GB %", "pct", 1), ("RV/100", "Runs saved /100", "signed", -1)]
+    head = ui.tags.tr(ui.tags.th("Pitch"), ui.tags.th("#"), ui.tags.th("Usage"), *[ui.tags.th(c[1]) for c in cols])
+    body = []
+    rows = adv_stats.pitch_type_rows(breakdown) + [r for r in breakdown if r.get("Pitch Type") == "Total"]
+    for r in rows:
+        t = r.get("Pitch Type")
+        is_total = t == "Total"
+        use = r.get("Pitch Usage %") or 0
+        usage = ui.div(ui.span(_adv_fmt(use)),
+                       ui.div(class_="gbo-adv-usage-bar", style=f"width:{max(4, use * 0.6):.0f}px;background:{get_pitch_color(t) if not is_total else 'var(--gbo-text-muted)'};"),
+                       class_="gbo-adv-usage")
+        cells = []
+        for key, _lab, kind, d in cols:
+            v = r.get(key)
+            if key == "RV/100" and v is not None:
+                v = -v
+            txt = _adv_fmt(v, kind)
+            p = None if is_total else type_pct.get((t, key))
+            if p is not None:
+                fill, text = ui_helpers.percentile_color(p)
+                cells.append(ui.tags.td(ui.span(txt, class_="gbo-adv-heat", style=f"background:{fill};color:{text};",
+                                                title=f"{p}th percentile vs the staff's {t}")))
+            else:
+                cells.append(ui.tags.td(txt))
+        body.append(ui.tags.tr(ui.tags.td(ui.span(_adv_sw(t), t) if not is_total else "All pitches"), ui.tags.td(r.get("Total Pitches")),
+                               ui.tags.td(usage), *cells, class_="total" if is_total else None))
+    cap = ("Shading compares each pitch with the same pitch type thrown by the rest of the staff (15+ pitches each): "
+           "red = better than most, blue = worse. Runs saved is higher when better.")
+    return ui_helpers.card(ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="gbo-adv-tbl"), class_="table-responsive"),
+                           ui.p(cap, class_="text-muted small", style="margin:8px 0 0;"), title="Pitch arsenal")
+
+
+def _adv_count_grid(grid, overall_csw):
+    """Count heat map: 4 rows (balls) x 3 columns (strikes). Cell color = CSW %
+    vs his own average (red above, blue below); bar = pitch mix."""
+    types = []
+    for c in grid.values():
+        for t, _ in c["mix"]:
+            if t not in types:
+                types.append(t)
+    legend = ui.div(*[ui.span(_adv_sw(t), t) for t in types], class_="gbo-adv-legend")
+    cells = [ui.div(""), *[ui.div(f"{s} strike{'' if s == 1 else 's'}", class_="gbo-adv-axis") for s in range(3)]]
+    for b in range(4):
+        cells.append(ui.div(f"{b} ball{'' if b == 1 else 's'}", class_="gbo-adv-axis", style="writing-mode:vertical-rl;transform:rotate(180deg);"))
+        for s in range(3):
+            c = grid.get((b, s))
+            if not c:
+                cells.append(ui.div(ui.div(f"{b}-{s}", class_="gbo-adv-cell-count"), ui.div("no pitches", class_="gbo-adv-cell-n"),
+                                    class_="gbo-adv-cell", style="opacity:.55;"))
+                continue
+            enough = c["n"] >= adv_stats.MIN_CELL_PITCHES
+            style = ""
+            if enough and c["csw_pct"] is not None and overall_csw:
+                rel = 50 + max(-50, min(50, (c["csw_pct"] - overall_csw) * 2.5))
+                fill, _text = ui_helpers.percentile_color(rel)
+                r_, g_, b_ = int(fill[1:3], 16), int(fill[3:5], 16), int(fill[5:7], 16)
+                style = f"background:rgba({r_},{g_},{b_},.30);border-color:rgba({r_},{g_},{b_},.55);"
+            mix = ui.div(*[ui.div(title=f"{t} {p_:.0f}%", style=f"width:{p_:.1f}%;background:{get_pitch_color(t)};") for t, p_ in c["mix"]],
+                         class_="gbo-adv-mix")
+            top = c["mix"][0]
+            rates = (f"CSW {c['csw_pct']:.0f}% · Whiff {c['whiff_pct']:.0f}%" if enough and c["whiff_pct"] is not None
+                     else f"CSW {c['csw_pct']:.0f}%" if enough else "few pitches")
+            cells.append(ui.div(ui.div(f"{b}-{s}", class_="gbo-adv-cell-count"),
+                                ui.div(f"{c['n']} pitch{'' if c['n'] == 1 else 'es'} · {top[0]} {top[1]:.0f}%", class_="gbo-adv-cell-n"),
+                                mix, ui.div(rates, class_="gbo-adv-cell-rates"), class_="gbo-adv-cell", style=style))
+    cap = (f"Color = CSW % in that count vs his overall {overall_csw:.0f}% (red higher, blue lower; 5+ pitches). "
+           "Bar = what he threw." if overall_csw else "Bar = what he threw in that count.")
+    return ui_helpers.card(legend, ui.div(*cells, class_="gbo-adv-grid"), ui.p(cap, class_="text-muted small", style="margin:8px 0 0;"),
+                           title="By count")
+
+
+def _adv_stats_body(db, pid, pitches, staff_pitches=None, prev_pitches=None, prev_staff=None, prev_label=None,
+                    window_note=None):
+    mine = adv_stats.season_metrics(pitches)
+    pct, pool = adv_stats.staff_percentiles(mine, staff_pitches or [], pid) if staff_pitches else ({}, 0)
+    prev = adv_stats.season_metrics(prev_pitches) if prev_pitches else None
+    prev_pct = adv_stats.staff_percentiles(prev, prev_staff or [], pid)[0] if prev and prev_staff else {}
+    breakdown = compute_pitch_type_breakdown(pitches)
+    type_pct = adv_stats.pitch_type_staff_pct(adv_stats.pitch_type_rows(breakdown), staff_pitches, pid) if staff_pitches else {}
+    grid = adv_stats.count_grid(pitches)
+    tto = adv_stats.times_through_order(pitches)
+    hands = {h: adv_stats.season_metrics([p for p in pitches if p.opponent_hand == h]) for h in ("R", "L")}
+    hands = {h: m for h, m in hands.items() if m}
+    notes = adv_stats.takeaways(mine, pct, prev, prev_pct, breakdown, grid, tto, hands)
+
+    sub = (f"{mine['pitches']} pitches · {mine['bf']} batters faced · charted games only"
+           + (f" · changes vs {prev_label}" if prev else "") + (f" · {window_note}" if window_note else ""))
+    header = ui.div(ui.div(ui.div("Advanced Stats", class_="gbo-adv-title"), ui.div(sub, class_="gbo-adv-sub")),
+                    ui.div("Built from the pitch log only, so it works without Rapsodo or SmartPark.", class_="gbo-adv-sub"),
+                    class_="gbo-adv-head")
+    splits = []
+    if tto:
+        splits.append(ui_helpers.card(_adv_split_table([(t["label"].replace(" time", ""), t) for t in tto], "Time thru"),
+                                      ui.p("1st, 2nd and 3rd+ time facing the same lineup spot in a game.", class_="text-muted small",
+                                           style="margin:8px 0 0;"), title="Times through the order"))
+    if hands:
+        splits.append(ui_helpers.card(_adv_split_table([({"R": "vs RHH", "L": "vs LHH"}[h], m) for h, m in hands.items()]),
+                                      title="By batter hand"))
+    return ui.div(
+        ui.tags.style(ADV_CSS),
+        header,
+        _adv_hero(mine, prev, pct),
+        ui.div(_adv_percentile_panel(mine, prev, pct, pool),
+               ui.div(_adv_takeaways(notes), *splits, style="display:grid;gap:16px;align-content:start;"),
+               class_="gbo-adv-two"),
+        _adv_arsenal(breakdown, type_pct),
+        _adv_count_grid(grid, mine.get("csw_pct")),
+        class_="gbo-adv")
 
 
 @module.ui
@@ -827,7 +983,37 @@ def pitcher_profile_server(input, output, session, app_state):
                 game_scope=f["game_scope"], game_id=f["game_id"]) or []) if getattr(p, "is_pitch", True) is not False]
             if not pitches:
                 return ui_helpers.card(ui_helpers.empty_state("No charted game pitches in this window."))
-            return _adv_stats_body(db, pid, pitches)
+            # Staff comparison + previous season (Dec 2026, Ryker). Skipped for a
+            # single game or a pitch-type filter, where a staff rank means little.
+            staff = prev = prev_staff = None
+            prev_label = note = None
+            if f["game_id"] is None and f["pitch_type"] is None:
+                staff = trends.team_pitches_in_range(db, f["date_from"], f["date_to"], pitching=True)
+                if f["game_scope"] in ("intrasquad", "external"):
+                    want = f["game_scope"] == "intrasquad"
+                    gids = {g for (g,) in db.query(Game.game_id).filter(Game.is_intrasquad.is_(want))}
+                    staff = [p for p in staff if p.game_id in gids]
+                season_raw = input.pp_season() if "pp_season" in input else "__range__"
+                if season_raw and season_raw != "__range__":
+                    first = dict(db.query(Game.season_id, func.min(Game.game_date)).group_by(Game.season_id).all())
+                    cur = db.query(Season).filter(Season.season_id == int(season_raw)).first()
+                    cur_start = (cur.start_date if cur else None) or first.get(int(season_raw))
+                    earlier = [s_ for s_ in db.query(Season).all()
+                               if (s_.start_date or first.get(s_.season_id)) and cur_start
+                               and (s_.start_date or first.get(s_.season_id)) < cur_start]
+                    earlier.sort(key=lambda s_: s_.start_date or first.get(s_.season_id), reverse=True)
+                    for s_ in earlier:
+                        d0, d1 = _season_dates(s_.season_id)
+                        pp_ = [p for p in (profile_queries.get_pitcher_profile_pitches(
+                            db, pid, date_from=d0, date_to=d1, pitch_type=None, game_scope=f["game_scope"]) or [])
+                            if getattr(p, "is_pitch", True) is not False]
+                        if len(pp_) >= 20:
+                            prev, prev_label = pp_, s_.season_name
+                            prev_staff = trends.team_pitches_in_range(db, d0, d1, pitching=True)
+                            break
+            elif f["pitch_type"] is not None:
+                note = "Staff ranks are hidden while a single pitch type is selected."
+            return _adv_stats_body(db, pid, pitches, staff, prev, prev_staff, prev_label, note)
         finally:
             db.close()
 
