@@ -1225,7 +1225,10 @@ MOTION_JS = r"""
       if (/[A-Za-z]{4,}/.test(m[1] + m[3]) || /^-[0-9]/.test(m[3])) return;  // Oct 2026: words ("4-Seam Fastball") and counts ("1-1") aren't numbers to count up
       var target = parseFloat(m[2].replace(/,/g,'')); if (isNaN(target) || target === 0) return;
       el.__gboKind = 'num'; el.__gboNode = node; el.__gboTxt = txt; el.__gboM = m; el.__gboTarget = target;
-      var dec = (m[2].split('.')[1] || '').length; node.textContent = m[1] + (0).toFixed(dec) + m[3]; io.observe(el);
+      // Dec 2026: the real number stays in the page until it scrolls into view
+      // (fire() starts the count from 0). Zeroing it here made every off-screen
+      // KPI read 0 to screenshots, printing, copy-paste and screen readers.
+      io.observe(el);
     });
   }
   function prepCards(root){
@@ -1237,6 +1240,8 @@ MOTION_JS = r"""
   }
   function run(root){ root = root || document; prepCards(root); prepBars(root); prepRings(root); prepNumbers(root); }
   window.__gboRun = run;
+  // Print / PDF: show final values, not mid-animation ones.
+  window.addEventListener('beforeprint', function(){ document.querySelectorAll('[data-gbo-txt]').forEach(function(el){ var n = el.__gboNode; if (n) n.textContent = el.__gboTxt; }); document.querySelectorAll('[data-gbo-w]').forEach(function(el){ el.style.width = el.getAttribute('data-gbo-w'); }); });
   var pending = null;
   var mo = new MutationObserver(function(){ if (pending) return; pending = setTimeout(function(){ pending = null; run(document); }, 30); });
   function start(){ run(document); mo.observe(document.body, {childList: true, subtree: true}); }

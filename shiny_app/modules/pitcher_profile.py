@@ -254,7 +254,36 @@ PLUS_MIN_IP = 15   # Oct 2026 coach pass: plus stats hidden below this
 
 
 # Nov 2026: the view a player opens on (the Coach Summary is staff-only).
-PLAYER_DEFAULT_VIEW = "overview"
+PLAYER_DEFAULT_VIEW = "tab_summary"
+
+# Dec 2026, Ryker (Deep Dive cleanup, "look at it as a player/coach"): five
+# tabs a coach can read in 30 seconds. Every older view still exists, full
+# length, under the "Research" menu -- nothing was deleted.
+PP_TABS = {"tab_summary": "Summary", "tab_arsenal": "Arsenal", "tab_command": "Command",
+           "tab_approach": "Approach", "tab_trends": "Trends"}
+# Which older views' sections each tab borrows (some trimmed when in a tab).
+PP_TAB_PARTS = {
+    "tab_summary": {"summary", "adv_stats"},
+    "tab_arsenal": {"arsenal", "movement", "release", "arsenal_plan"},
+    "tab_command": {"command"},
+    "tab_approach": {"pitcher_type", "results", "sequencing"},
+    "tab_trends": {"trends"},
+}
+# Old view keys (deep links, "Dig deeper" buttons) that now live in a tab.
+_OLD_TO_TAB = {"summary": "tab_summary", "adv_stats": "tab_summary", "trends": "tab_trends",
+               "results": "tab_approach", "sequencing": "tab_approach", "arsenal_plan": "tab_arsenal"}
+
+PP_TAB_CSS = """
+.gbo-pp-tabs .shiny-options-group{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.gbo-pp-tabs .radio-inline{margin:0!important;padding:0!important}
+.gbo-pp-tabs input[type=radio]{position:absolute;opacity:0;pointer-events:none}
+.gbo-pp-tabs .radio-inline span{display:inline-block;padding:8px 18px;border:1px solid rgba(255,253,229,.18);
+  border-radius:999px;cursor:pointer;font-weight:600;letter-spacing:.2px;transition:background .15s,border-color .15s}
+.gbo-pp-tabs .radio-inline span:hover{border-color:rgba(191,30,45,.7)}
+.gbo-pp-tabs input[type=radio]:checked + span{background:#BF1E2D;border-color:#BF1E2D;color:#fff}
+.gbo-pp-tabs input[type=radio][value=research] + span{border-style:dashed;font-weight:500;opacity:.85}
+.gbo-pp-tabs input[type=radio][value=research]:checked + span{opacity:1}
+"""
 
 
 ADV_CSS = """
@@ -402,6 +431,13 @@ def _adv_split_table(rows, first_header=""):
     return ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="gbo-adv-tbl"), class_="table-responsive")
 
 
+# Dec 2026, Ryker: a rate on fewer chances than this shows "—" (Deep Dive).
+MIN_RATE_CHANCES = 5
+# What each per-pitch rate is out of (compute_pitch_type_breakdown keys).
+_ADV_RATE_BASE = {"Strike %": "Total Pitches", "CSW %": "Total Pitches", "Whiff %": "Total Swings",
+                  "Putaway %": "Putaway Opportunities", "Ground Ball %": "Balls in Play", "RV/100": "Total Pitches"}
+
+
 def _adv_arsenal(breakdown, type_pct):
     """Pitch arsenal: usage bar + cells shaded by his staff percentile for
     that same pitch type (red = better than the staff's version)."""
@@ -422,8 +458,12 @@ def _adv_arsenal(breakdown, type_pct):
             v = r.get(key)
             if key == "RV/100" and v is not None:
                 v = -v
+            # Dec 2026: "—" when the rate rests on fewer than 5 chances.
+            chances = r.get(_ADV_RATE_BASE.get(key, "Total Pitches")) or 0
+            if v is not None and chances < MIN_RATE_CHANCES:
+                v = None
             txt = _adv_fmt(v, kind)
-            p = None if is_total else type_pct.get((t, key))
+            p = None if (is_total or v is None) else type_pct.get((t, key))
             if p is not None:
                 fill, text = ui_helpers.percentile_color(p)
                 cells.append(ui.tags.td(ui.span(txt, class_="gbo-adv-heat", style=f"background:{fill};color:{text};",
@@ -516,10 +556,69 @@ def _adv_stats_body(db, pid, pitches, staff_pitches=None, prev_pitches=None, pre
         class_="gbo-adv")
 
 
+ARSENAL_TAB_MIN_SWINGS = 5
+
+
+def _arsenal_tab_table(bundle, game_pitches, rapsodo_pitches, player):
+    """Dec 2026 Arsenal tab: one row per pitch -- usage, velo, spin, shape,
+    Stuff+ and the two swing-and-miss numbers. Rates on fewer than
+    ARSENAL_TAB_MIN_SWINGS swings show as "—"; Stuff+ on fewer than
+    MIN_BASELINE_PITCHES pitches is marked * (small sample)."""
+    grades = {r["Pitch Type"]: r for r in bundle.get("arsenal_rows") or []}
+    shape = {r["Pitch Type"]: r for r in (pitch_type_summary(rapsodo_pitches, player=player) if rapsodo_pitches else [])}
+    games = {r["Pitch Type"]: r for r in (compute_pitch_type_breakdown(list(game_pitches)) if game_pitches else [])
+             if r["Pitch Type"] != "Total"}
+    order = list(grades) + [k for k in games if k not in grades] + [k for k in shape if k not in grades and k not in games]
+    if not order:
+        return ui.p("No pitches in this window yet.", class_="text-muted small")
+
+    def num(v, d=1, suffix=""):
+        try:
+            return f"{float(v):.{d}f}{suffix}"
+        except (TypeError, ValueError):
+            return "—"
+
+    rows, starred = [], False
+    for pt in order:
+        g, sh, gm = grades.get(pt, {}), shape.get(pt, {}), games.get(pt, {})
+        swings = gm.get("Total Swings") or 0
+        stuff = g.get("Stuff+")
+        stuff_txt = _fmt_grade(stuff) if stuff is not None else "—"
+        if stuff is not None and not g.get("Reliable"):
+            stuff_txt += "*"
+            starred = True
+        velo = num(sh.get("Avg Velo"))
+        if sh.get("Max Velo") is not None and velo != "—":
+            velo += f" ({num(sh.get('Max Velo'))})"
+        usage = g.get("Usage %") if g else gm.get("Pitch Usage %")
+        rows.append({
+            "Pitch": pt,
+            "Usage": _fmt_pct(usage) if usage is not None else "—",
+            "Pitches": g.get("Pitches") or gm.get("Total Pitches") or sh.get("#") or 0,
+            "Velo (max)": velo,
+            "Spin": num(sh.get("Avg Spin"), 0),
+            "IVB": num(sh.get("IVB"), 1, '"'),
+            "HB": num(sh.get("HB"), 1, '"'),
+            "Stuff+": stuff_txt,
+            "Whiff %": _fmt_pct(gm.get("Whiff %")) if swings >= ARSENAL_TAB_MIN_SWINGS else "—",
+            "CSW %": _fmt_pct(gm.get("CSW %")) if gm.get("Total Pitches") else "—",
+        })
+    notes = ["Velo / spin / break: Rapsodo, game pitches. Whiff % and CSW %: charted games. "
+             "Stuff+: 100 = our staff's average for that same pitch."]
+    if starred:
+        notes.append(f"* fewer than {MIN_BASELINE_PITCHES} pitches -- the grade can still swing.")
+    notes.append(f"— = not enough yet (Whiff % needs {ARSENAL_TAB_MIN_SWINGS}+ swings).")
+    return ui.div(
+        ui.p(ui.strong("Arsenal"), style="margin-bottom:2px;"),
+        ui_helpers.render_dict_table(rows),
+        ui.p(" ".join(notes), class_="text-muted small"),
+    )
+
+
 @module.ui
 def pitcher_profile_ui():
     return ui.div(
-        ui_helpers.page_header("Pitcher Deep Dive", "Everything on one pitcher -- pick a view below for the detail.", actions=ui_helpers.how_to_link("pitcher_profile")),
+        ui_helpers.page_header("Pitcher Deep Dive", "One pitcher, five tabs. Research has the full-length views.", actions=ui_helpers.how_to_link("pitcher_profile")),
         ui.output_ui("pp_player_picker"),
         ui.output_ui("pp_filters"),
         # Sept 2026, Ryker: a "View" dropdown instead of every section
@@ -530,25 +629,29 @@ def pitcher_profile_ui():
         # the gate inside each render.ui function is what actually
         # controls which one does anything.
         ui.output_ui("pp_view_picker"),
+        # Dec 2026: order matters only on the tabs, which stack several of
+        # these (Summary: coach summary, then stats. Arsenal: table, then
+        # release, then plan. Approach: attack plan, results, sequencing).
+        ui.output_ui("pp_insights_section"),
+        ui.output_ui("pp_pitcher_type"),
         ui.output_ui("pp_overview_section"),
         ui.output_ui("pp_adv_stats_section"),
         ui.output_ui("pp_outperform"),
         ui.output_ui("pp_release_comps"),
-        ui.output_ui("pp_release_view"),
-        ui.output_ui("pp_metrics_section"),
         ui.output_ui("pp_results_section"),
+        ui.output_ui("pp_sequencing_section"),
+        ui.output_ui("pp_metrics_section"),
         ui.output_ui("pp_zone_hand_filter"),
         ui.output_ui("pp_zone_section"),
         ui.output_ui("pp_command_section"),
         ui.output_ui("pp_arsenal_section"),
         ui.output_ui("pp_arsenal_extras"),
+        ui.output_ui("pp_release_view"),
+        ui.output_ui("pp_arsenal_plan_section"),
         ui.output_ui("pp_trends_section"),
         ui.output_ui("pp_count_leverage_section"),
-        ui.output_ui("pp_sequencing_section"),
         ui.output_ui("pp_fastball_shape_section"),
         ui.output_ui("pp_pitch_type_check_section"),
-        ui.output_ui("pp_arsenal_plan_section"),
-        ui.output_ui("pp_insights_section"),
         ui.output_ui("pp_timing_section"),
         ui_helpers.page_footer(),
     )
@@ -576,16 +679,86 @@ def pitcher_profile_server(input, output, session, app_state):
     _pending = {"pid": None, "view": None, "view_pid": None}
     _pending_tick = reactive.Value(0)
 
+    # ---- Tabs + Research menu (Dec 2026). _view() is the one place that
+    # says which view is showing; every section below reads it. ----
+    _research_pending = {"key": None}
+    _research_tick = reactive.Value(0)
+
+    def _view():
+        req("pp_tab" in input)
+        t = input.pp_tab()
+        if t == "research":
+            req("pp_research" in input)
+            return input.pp_research()
+        return t
+
+    def _shows(part):
+        """True when the current view is `part` itself, or a tab that includes it."""
+        v = _view()
+        return v == part or part in PP_TAB_PARTS.get(v, ())
+
+    def _in_tab():
+        """True on one of the five tabs (sections trim to their short version)."""
+        return "pp_tab" in input and input.pp_tab() in PP_TAB_PARTS
+
+    def _open_view(key):
+        key = _OLD_TO_TAB.get(key, key)
+        if key in PP_TAB_PARTS:
+            ui.update_radio_buttons("pp_tab", selected=key)
+            return
+        _research_pending["key"] = key
+        ui.update_radio_buttons("pp_tab", selected="research")
+        ui.update_select("pp_research", selected=key)
+        with reactive.isolate():
+            _research_tick.set(_research_tick() + 1)
+
+    def _research_choices():
+        c = {
+            "Grades & stats": {"overview": "Overview (grades)", "get_ahead": "Get Ahead, Miss Bats"},
+            "Stuff & shape": {"arsenal": "Arsenal (full)", "metrics": "Metrics (Physical Profile)",
+                              "release": "Release Point (full, with comps)"},
+            "Command": {"command": "Command (full)", "zone": "Zone"},
+            "Usage": {"count_leverage": "Count Leverage", "usage_split": "Usage Split"},
+            "Running game": {"timing": "Running Game Timing"},
+            "Advanced": {"seam_shift": "Seam Shift"},
+        }
+        # Oct 2026, Ryker: "i don't want guys to see it" -- label checks are staff-only.
+        if app_state.role_name() in STAFF_ROLES:
+            c["Staff tools"] = {"fastball_shape": "Fastball Shape Check", "pitch_type_check": "Pitch Type Check"}
+        return c
+
+    @render.ui
+    def pp_research_picker():
+        req("pp_tab" in input)
+        if input.pp_tab() != "research":
+            return None
+        _research_tick()
+        choices = _research_choices()
+        flat = {k for g in choices.values() for k in g}
+        with reactive.isolate():
+            cur = input.pp_research() if "pp_research" in input else None
+        sel = _research_pending["key"] or cur
+        _research_pending["key"] = None
+        if sel not in flat:
+            sel = None
+        return ui.div(
+            ui.input_select("pp_research", "Research view", choices=choices, selected=sel, width="340px"),
+            ui.p("Full-length, research-grade views. The five tabs above are the short versions built for coaches.",
+                 class_="text-muted small", style="margin-top:-6px;"),
+            style="margin-top:12px;",
+        )
+
     @reactive.effect
     def _consume_pitcher_link():
         link = app_state.deep_link_pitcher()
         if link is None:
             return
         pid, view = link
+        view = _OLD_TO_TAB.get(view, view)
         _pending.update(pid=pid, view=view, view_pid=pid)
         app_state.deep_link_pitcher.set(None)
         ui.update_select("pp_player_select", selected=str(pid))
-        ui.update_select("pp_view", selected=view)
+        _open_view(view)
         _pending_tick.set(_pending_tick() + 1)
 
     @render.ui
@@ -596,8 +769,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         f = _current_filters()
         db = get_session()
@@ -750,14 +923,31 @@ def pitcher_profile_server(input, output, session, app_state):
         finally:
             db.close()
 
+        # Dec 2026, Ryker (Deep Dive cleanup): Season / Game / Pitch Type /
+        # Opponent. From/To only appear under "Custom dates" (pp_date_range
+        # below) -- a season already sets them, so showing them always just
+        # looked like two date filters fighting.
+        return ui.div(
+            ui.layout_columns(
+                ui.input_select("pp_season", "Season", choices=season_choices, selected=default_season),
+                ui.input_select("pp_game_select", "Game", choices=game_choices),
+                ui.input_select("pp_pitch_type", "Pitch Type", choices=type_choices),
+                ui.input_select("pp_game_scope", "Opponent", choices={"all": "All games", "intrasquad": "Intrasquad only", "external": "Other teams only"}),
+                col_widths=[3, 3, 3, 3],
+            ),
+            ui.output_ui("pp_date_range"),
+        )
+
+    @render.ui
+    def pp_date_range():
+        """From/To, shown only when Season = Custom dates."""
+        req("pp_season" in input)
+        if input.pp_season() != "__range__":
+            return None
         return ui.layout_columns(
-            ui.input_select("pp_season", "Season", choices=season_choices, selected=default_season),
-            ui.input_select("pp_game_select", "Game", choices=game_choices),
             ui.input_date("pp_date_from", "From", value=date.today() - timedelta(days=365)),
             ui.input_date("pp_date_to", "To", value=date.today()),
-            ui.input_select("pp_pitch_type", "Pitch Type", choices=type_choices),
-            ui.input_select("pp_game_scope", "Games", choices={"all": "All Games", "intrasquad": "Intrasquad Only", "external": "External Only"}),
-            col_widths=[2, 2, 2, 2, 2, 2],
+            col_widths=[3, 3],
         )
 
     def _season_dates(season_id):
@@ -774,16 +964,20 @@ def pitcher_profile_server(input, output, session, app_state):
             db.close()
 
     def _current_filters():
-        req("pp_date_from" in input)
-        req("pp_date_to" in input)
         req("pp_pitch_type" in input)
         req("pp_game_scope" in input)
         pitch_type = input.pp_pitch_type()
         game_id = None
         if "pp_game_select" in input and input.pp_game_select() and input.pp_game_select() != "__season__":
             game_id = int(input.pp_game_select())
-        date_from, date_to = input.pp_date_from(), input.pp_date_to()
         season = input.pp_season() if "pp_season" in input else "__range__"
+        if not season or season == "__range__":
+            req("pp_date_from" in input)
+            req("pp_date_to" in input)
+            date_from, date_to = input.pp_date_from(), input.pp_date_to()
+        else:
+            # Fallback if the season has neither dates nor games: last year.
+            date_from, date_to = date.today() - timedelta(days=365), date.today()
         if season and season != "__range__":
             # A season overrides From/To (they only apply to "Custom dates").
             d0, d1 = _season_dates(int(season))
@@ -838,7 +1032,7 @@ def pitcher_profile_server(input, output, session, app_state):
         "have the drop down menu to where we can select what to view
         rather than all of it showing up and having to scroll down
         forever"). Each gated section function below checks
-        input.pp_view() itself and returns None immediately when not
+        _view() itself and returns None immediately when not
         selected, before doing any query -- switching this dropdown is
         what stops the DB work for the other views, not CSS visibility."""
         if not app_state.is_authenticated():
@@ -869,40 +1063,25 @@ def pitcher_profile_server(input, output, session, app_state):
             # the view keys themselves are unchanged.
             # Oct 2026 coach-usability pass (Ryker): a plain-language Coach
             # Summary opens first; research-grade views sit under Advanced.
-            view_choices = {
-                "Start here": {"summary": "Coach Summary"},
-                "Summary": {"overview": "Overview (grades)", "adv_stats": "Advanced Stats (charted games)", "trends": "Trends"},
-                "Stuff & Shape": {"release": "Release Point", "metrics": "Metrics (Physical Profile)", "arsenal": "Arsenal",
-                                  "arsenal_plan": "Arsenal Plan"},
-                "Command": {"command": "Command & Execution", "zone": "Zone"},
-                "Usage & Results": {"results": "Results", "get_ahead": "Get Ahead, Miss Bats",
-                                    "sequencing": "Sequencing", "count_leverage": "Count Leverage",
-                                    "usage_split": "Usage Split"},
-                # Nov 2026, Ryker: AWRE video timing (gbo-tracker) -- staff + the player's own.
-                "Running game": {"timing": "Running Game Timing"},
-                "Advanced (deep dive)": {"seam_shift": "Seam Shift"},
-            }
-            # Oct 2026, Ryker: "i don't want guys to see it" -- the
-            # label checks are staff-only data-cleanup tools.
-            if app_state.role_name() in STAFF_ROLES:
-                view_choices["Staff tools"] = {"fastball_shape": "Fastball Shape Check",
-                                               "pitch_type_check": "Pitch Type Check"}
-            default_view = "summary"
-            if app_state.role_name() == "Player":
-                # Nov 2026, Ryker: players don't see the Coach Summary --
-                # it's written for staff. They open on Overview instead.
-                view_choices.pop("Start here", None)
-                default_view = PLAYER_DEFAULT_VIEW
-            # Dec 2026, Ryker: no Rapsodo/SmartPark for this window (e.g.
-            # spring 2026) -> open on the stats that only need the pitch log.
-            if not rapsodo_pitches:
-                default_view = "adv_stats"
+            # Dec 2026, Ryker: five tabs + a Research menu (see PP_TABS). Keep
+            # whatever tab is open when the pitcher or filters change.
+            with reactive.isolate():
+                cur = input.pp_tab() if "pp_tab" in input else None
+            choices = dict(PP_TABS)
+            choices["research"] = "Research"
             pending = _take_pending_view()
-            if pending == "summary" and app_state.role_name() == "Player":
-                pending = None
+            if pending is not None:
+                pending = _OLD_TO_TAB.get(pending, pending)
+                if pending not in PP_TAB_PARTS:
+                    _research_pending["key"] = pending
+                    pending = "research"
+            selected = pending or (cur if cur in choices else "tab_summary")
             return ui.div(
+                ui.tags.style(PP_TAB_CSS),
                 ui.hr(),
-                ui.input_select("pp_view", "View", choices=view_choices, selected=pending or default_view),
+                ui.div(ui.input_radio_buttons("pp_tab", None, choices=choices, selected=selected, inline=True),
+                       class_="gbo-pp-tabs"),
+                ui.output_ui("pp_research_picker"),
             )
         finally:
             db.close()
@@ -969,8 +1148,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "adv_stats":
+        req("pp_tab" in input)
+        if not _shows("adv_stats"):
             return None
         f = _current_filters()
         db = get_session()
@@ -1025,8 +1204,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "overview":
+        req("pp_tab" in input)
+        if _view() != "overview":
             return None
         f = _current_filters()
         db = get_session()
@@ -1092,8 +1271,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "overview":
+        req("pp_tab" in input)
+        if _view() != "overview":
             return None
         f = _current_filters()
         db = get_session()
@@ -1142,8 +1321,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "timing":
+        req("pp_tab" in input)
+        if _view() != "timing":
             return None
         f = _current_filters()
         from analytics import video_timing
@@ -1172,8 +1351,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "release":
+        req("pp_tab" in input)
+        if not _shows("release"):
             return None
         f = _current_filters()
         from analytics import release_view, release_comps
@@ -1195,6 +1374,20 @@ def pitcher_profile_server(input, output, session, app_state):
                 player, raps, subtitle=f"{fb_label} avg -- {len(fb_pitches)} pitches (games + bullpens)")
             types = release_view.by_type(raps, player)
             outs = release_view.outings(raps, player)
+            if _in_tab():
+                # Arsenal tab: just where it comes out + arm angle by outing.
+                # Comps live in Research > Release Point (full, with comps).
+                if profile is None:
+                    return None
+                return ui.div(
+                    ui.p(ui.strong("Release"), style="margin:18px 0 6px;"),
+                    ui.layout_columns(
+                        ui_helpers.card(ui.HTML(rvd.dashboard_card_html(profile)),
+                                        title="Where it comes out", right=f"{fb_label} · catcher's view"),
+                        ui_helpers.card(ui.HTML(rvd.trend_html(outs)), title="Arm angle by outing"),
+                        col_widths=[6, 6],
+                    ),
+                )
             try:
                 summ = release_comps.staff_pool(db, f["date_from"], f["date_to"], f["game_scope"])
             except Exception:
@@ -1269,8 +1462,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "overview":
+        req("pp_tab" in input)
+        if _view() != "overview":
             return None
         f = _current_filters()
 
@@ -1634,8 +1827,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_approach_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "metrics":
+        req("pp_tab" in input)
+        if _view() != "metrics":
             return None
         if "pp_aa_show_chart" not in input or not input.pp_aa_show_chart():
             return None
@@ -1688,8 +1881,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "metrics":
+        req("pp_tab" in input)
+        if _view() != "metrics":
             return None
         db = get_session()
         try:
@@ -1866,8 +2059,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_movement_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "metrics":
+        req("pp_tab" in input)
+        if not (_shows("metrics") or _shows("movement")):
             return None
         db = get_session()
         try:
@@ -1899,8 +2092,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_release_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "metrics":
+        req("pp_tab" in input)
+        if _view() != "metrics":
             return None
         db = get_session()
         try:
@@ -1917,8 +2110,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_spin_axis_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "metrics":
+        req("pp_tab" in input)
+        if _view() != "metrics":
             return None
         db = get_session()
         try:
@@ -1943,8 +2136,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "results":
+        req("pp_tab" in input)
+        if not _shows("results"):
             return None
         return ui.div(
             ui.div(
@@ -2014,8 +2207,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_results_body():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "results":
+        req("pp_tab" in input)
+        if not _shows("results"):
             return None
         f = _current_filters()
         hand = input.pp_results_hand() if "pp_results_hand" in input else "all"
@@ -2158,7 +2351,7 @@ def pitcher_profile_server(input, output, session, app_state):
             @reactive.effect
             @reactive.event(input[f"pp_dig_{key}"])
             def _go():
-                ui.update_select("pp_view", selected=key)
+                _open_view(key)
         _mk(_key)
 
     @render.ui
@@ -2168,8 +2361,13 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        view = input.pp_view()
+        req("pp_tab" in input)
+        view = _view()
+        if view == "tab_summary":
+            # Summary tab: coach summary only (no dig buttons -- the tabs are right there).
+            if role == "Player":
+                return None
+            return ui.div(ui.output_ui("pp_insights_body"))
         if view not in _INSIGHT_VIEWS:
             return None
         if view == "summary" and role == "Player":
@@ -2201,11 +2399,46 @@ def pitcher_profile_server(input, output, session, app_state):
         return ui.div(extra, ui.output_ui("pp_insights_body"))
 
     @render.ui
+    def pp_pitcher_type():
+        """Approach tab (Dec 2026): pitcher type + how that type should
+        attack, vs. what he did in games. Moved out of the Coach Summary."""
+        if not app_state.is_authenticated():
+            return None
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
+            return None
+        req("pp_tab" in input)
+        if not _shows("pitcher_type"):
+            return None
+        import pitch_insights_display as pid_html
+        from analytics import pitcher_type
+        f = _current_filters()
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            player = db.query(Player).filter(Player.player_id == pid).first() if pid is not None else None
+            if player is None:
+                return None
+            try:
+                pt = pitcher_type.for_pitcher(db, player, f["date_from"], f["date_to"])
+            except Exception:
+                db.rollback()
+                pt = None
+        finally:
+            db.close()
+        if not pt:
+            return None
+        return ui.div(ui.HTML(pid_html.pitcher_type_html(pt)), ui.hr())
+
+    @render.ui
     def pp_insights_body():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        view = input.pp_view()
+        req("pp_tab" in input)
+        view = _view()
+        in_tab = view == "tab_summary"
+        if in_tab:
+            view = "summary"
         if view not in _INSIGHT_VIEWS:
             return None
         if view == "summary" and app_state.role_name() == "Player":
@@ -2239,6 +2472,9 @@ def pitcher_profile_server(input, output, session, app_state):
                 label = (f"{f['date_from']:%b %d, %Y} – {f['date_to']:%b %d, %Y}" if f["date_from"] and f["date_to"] else "this range")
                 summ = coach_summary.build(db, pid, game_ids, label, list(mine), list(team), loc, raps, throws, arm,
                                            sum(hs) / len(hs) if hs else None, overrides=_ap_overrides(db, pid))
+                if in_tab:
+                    # The attack plan moved to the Approach tab (pp_pitcher_type).
+                    return ui.HTML(pid_html.coach_summary_html(summ, f"{player.first_name} {player.last_name}", label))
                 from analytics import pitcher_type
                 try:
                     pt = pitcher_type.for_pitcher(db, player, f["date_from"], f["date_to"])
@@ -2314,8 +2550,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "zone":
+        req("pp_tab" in input)
+        if _view() != "zone":
             return None
         # Sept 2026, Ryker: "for the zone tab in pitcher profile be
         # able to select vs right and left handed hitters" -- a plain
@@ -2343,8 +2579,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "zone":
+        req("pp_tab" in input)
+        if _view() != "zone":
             return None
         req("pp_zone_hand" in input)
         f = _current_filters()
@@ -2490,8 +2726,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_best_zone_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "zone":
+        req("pp_tab" in input)
+        if _view() != "zone":
             return None
         req("pp_zone_hand" in input)
         f = _current_filters()
@@ -2520,8 +2756,8 @@ def pitcher_profile_server(input, output, session, app_state):
         """Second chart (vs LHH) when "All Batters" is selected."""
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "zone":
+        req("pp_tab" in input)
+        if _view() != "zone":
             return None
         req("pp_zone_hand" in input)
         req(input.pp_zone_hand() not in ("vs RHH", "vs LHH"))   # req (not return None) so the old chart clears
@@ -2545,8 +2781,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_location_heatmap():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "zone":
+        req("pp_tab" in input)
+        if _view() != "zone":
             return None
         req("pp_zone_hand" in input)
         f = _current_filters()
@@ -2581,8 +2817,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal":
+        req("pp_tab" in input)
+        if _view() != "arsenal":
             return None
         f = _current_filters()
         db = get_session()
@@ -2675,8 +2911,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal":
+        req("pp_tab" in input)
+        if not _shows("arsenal"):
             return None
         f = _current_filters()
         db = get_session()
@@ -2701,7 +2937,18 @@ def pitcher_profile_server(input, output, session, app_state):
                 style="text-align:right;",
             )]
 
-            if bundle["arsenal_rows"]:
+            if _in_tab():
+                # Dec 2026 Arsenal tab: one row per pitch (what it is, what it
+                # does, how it grades), the movement chart, then the Stuff+
+                # breakdown. Full version: Research > Arsenal (full).
+                player = db.query(Player).filter(Player.player_id == pid).first()
+                sections.append(_arsenal_tab_table(bundle, game_pitches, rapsodo_pitches, player))
+                if rapsodo_pitches:
+                    sections.append(ui.div(output_widget("pp_movement_chart"), style="margin-top:14px;"))
+                    sections.append(ui.p("Induced vertical break vs. horizontal break, one dot per game pitch "
+                                         "(Rapsodo). Dashed rays = his arm angle.", class_="text-muted small"))
+
+            if bundle["arsenal_rows"] and not _in_tab():
                 sections.append(ui.p(ui.strong("Arsenal")))
                 sections.append(ui.p(
                     f"'Reliable' needs at least {MIN_BASELINE_PITCHES} pitches of that type in this window -- "
@@ -2741,7 +2988,7 @@ def pitcher_profile_server(input, output, session, app_state):
                     class_="gbo-sb",
                 ))
 
-            if game_pitches:
+            if game_pitches and not _in_tab():
                 sections.append(ui.hr())
                 sections.append(ui.p(ui.strong("Pitch Type Breakdown")))
                 # Derived via get_batter_hands (Sept 2026), not the raw
@@ -2767,7 +3014,7 @@ def pitcher_profile_server(input, output, session, app_state):
                     ui.nav_panel("vs LHH", _pitch_type_breakdown_view(_pitch_type_breakdown_with_stuff(vs_lhh, rap_by_gp, stuff_baselines)) if vs_lhh else ui.p("No pitches vs a left-handed batter in this range.", class_="text-muted small")),
                 ))
 
-            if bundle["individual_rows"]:
+            if bundle["individual_rows"] and not _in_tab():
                 sections.append(ui.hr())
                 sections.append(ui.p(ui.strong("Individual Pitches")))
                 sections.append(ui_helpers.render_dict_table(list(reversed(bundle["individual_rows"]))))
@@ -2789,8 +3036,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return False
-        req("pp_view" in input)
-        return input.pp_view() == "trends"
+        req("pp_tab" in input)
+        return _shows("trends")
 
     @render.ui
     def pp_trends_section():
@@ -2916,8 +3163,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def _sb_data():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal":
+        req("pp_tab" in input)
+        if not _shows("arsenal"):
             return None
         f = _current_filters()
         db = get_session()
@@ -3096,7 +3343,7 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return False
-        return "pp_view" in input and input.pp_view() == "sequencing"
+        return "pp_tab" in input and _shows("sequencing")
 
     @render.ui
     def pp_sequencing_section():
@@ -3216,10 +3463,13 @@ def pitcher_profile_server(input, output, session, app_state):
         mv = sequencing.location_moves(mine, loc, hands, side, "all")
 
         def mv_rows(rows):
+            # Dec 2026: "—" under 5 chances (pitches / swings / pitches off the plate).
+            def rate(v, n):
+                return f"{v}%" if v is not None and n >= MIN_RATE_CHANCES else "—"
             return [{"2nd pitch": r["label"], "Times": r["n"],
-                     "CSW %": f"{r['csw']}%" if r["csw"] is not None else "—",
-                     "Whiff %": f"{r['whiff']}%" if r["whiff"] is not None else "—",
-                     "Chase %": f"{r['chase']}%" if r["chase"] is not None else "—"} for r in rows]
+                     "CSW %": rate(r["csw"], r["n"]),
+                     "Whiff %": rate(r["whiff"], r.get("swings", 0)),
+                     "Chase %": rate(r["chase"], r.get("out_zone", 0))} for r in rows]
         s3 = ui.div(
             _seq_head("3. Is changing eye level and sides working?",
                       "Back-to-back pitches graded by where the 2nd one went compared to the 1st (Rapsodo location). "
@@ -3274,8 +3524,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "count_leverage":
+        req("pp_tab" in input)
+        if _view() != "count_leverage":
             return None
         f = _current_filters()
         db = get_session()
@@ -3335,8 +3585,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_count_leverage_chart_all():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "count_leverage":
+        req("pp_tab" in input)
+        if _view() != "count_leverage":
             return None
         f = _current_filters()
         db = get_session()
@@ -3360,8 +3610,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_count_leverage_chart_rhh():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "count_leverage":
+        req("pp_tab" in input)
+        if _view() != "count_leverage":
             return None
         f = _current_filters()
         db = get_session()
@@ -3389,8 +3639,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_count_leverage_chart_lhh():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "count_leverage":
+        req("pp_tab" in input)
+        if _view() != "count_leverage":
             return None
         f = _current_filters()
         db = get_session()
@@ -3421,8 +3671,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "overview":
+        req("pp_tab" in input)
+        if _view() != "overview":
             return None
         f = _current_filters()
         db = get_session()
@@ -3468,8 +3718,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_command_lanes():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         req("pp_lanes_type" in input)
         role = app_state.role_name()
@@ -3597,13 +3847,36 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_command_section():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if not _shows("command"):
             return None
         _current_filters()
         view_pitches, _throws = _view_pitches()
         if not view_pitches:
             return None
+        if _in_tab():
+            # Dec 2026 Command tab (Ryker: Zone Execution % is the headline):
+            # did he hit his spot, which pitches / counts, how he misses, and
+            # the miss map. Lanes, target-radius bands, attack zones, miss by
+            # call and the targeting plan are in Research > Command (full).
+            return ui.div(
+                ui.div(
+                    ui.p(ui.strong("Zone Execution"), "  ", ui_helpers.how_to_link("zone_execution"), style="margin:0;"),
+                    ui_helpers.glossary_link("pp_glossary_command", "Command Glossary"),
+                    style="display:flex; justify-content:space-between; align-items:baseline; gap:10px;",
+                ),
+                ui.p("A pitch hits its spot if it lands in the box the catcher called, or within 6 inches of it. "
+                     "Calls off the plate count anywhere off the plate on that side.", class_="text-muted small"),
+                ui.output_ui("pp_zone_exec"),
+                ui.hr(),
+                ui.p(ui.strong("Miss Map")),
+                ui.p("Every pitch placed by how it missed its called spot, one panel per pitch. Arm side is always to "
+                     "the right (lefties flipped). The gold star is his average miss -- the way he leans. "
+                     "\"In the box\" = landed inside the called box itself, with no 6-inch cushion, so it's "
+                     "always lower than Zone Execution %.",
+                     class_="text-muted small"),
+                output_widget("pp_miss_map"),
+            )
         return ui.div(
             # Oct 2026 (Ryker): Zone Execution % -- called cell + 6 in cushion.
             ui.div(
@@ -3686,8 +3959,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_zone_exec():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if not _shows("command"):
             return None
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
@@ -3741,8 +4014,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_command_table():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         view_pitches, throws = _view_pitches()
         if not view_pitches:
@@ -3848,8 +4121,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_command_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         view_pitches, _throws = _view_pitches()
         if not view_pitches:
@@ -3864,8 +4137,8 @@ def pitcher_profile_server(input, output, session, app_state):
         """Oct 2026, Ryker: "build miss map" -- see command_charts.miss_map."""
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if not _shows("command"):
             return None
         view_pitches, throws = _view_pitches()
         if not view_pitches:
@@ -3895,8 +4168,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_attack_zones_table():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         f = _current_filters()
         db = get_session()
@@ -3930,8 +4203,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_attack_zones_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         f = _current_filters()
         db = get_session()
@@ -3955,8 +4228,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_miss_by_call_table():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         view_pitches, throws = _view_pitches()
         if not view_pitches:
@@ -3978,8 +4251,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_targeting_plan_table():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         view_pitches, throws = _view_pitches()
         if not view_pitches:
@@ -4005,8 +4278,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_targeting_plan_chart():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "command":
+        req("pp_tab" in input)
+        if _view() != "command":
             return None
         view_pitches, throws = _view_pitches()
         if not view_pitches:
@@ -4130,8 +4403,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal_plan":
+        req("pp_tab" in input)
+        if not _shows("arsenal_plan"):
             return None
         _ap_tick()
         db = get_session()
@@ -4327,8 +4600,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_ap_movement():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal_plan":
+        req("pp_tab" in input)
+        if not _shows("arsenal_plan"):
             return None
         _ap_tick()
         db = get_session()
@@ -4342,8 +4615,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_ap_progress():
         if not app_state.is_authenticated():
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "arsenal_plan":
+        req("pp_tab" in input)
+        if not _shows("arsenal_plan"):
             return None
         _ap_tick()
         db = get_session()
@@ -4405,8 +4678,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "fastball_shape":
+        req("pp_tab" in input)
+        if _view() != "fastball_shape":
             return None
         _fs_tick()
         db = get_session()
@@ -4509,8 +4782,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_fastball_shape_chart():
         if not app_state.is_authenticated() or app_state.role_name() not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "fastball_shape":
+        req("pp_tab" in input)
+        if _view() != "fastball_shape":
             return None
         _fs_tick()
         db = get_session()
@@ -4622,8 +4895,8 @@ def pitcher_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "pitch_type_check":
+        req("pp_tab" in input)
+        if _view() != "pitch_type_check":
             return None
         _ptc_tick()
         db = get_session()
@@ -4709,8 +4982,8 @@ def pitcher_profile_server(input, output, session, app_state):
     def pp_ptc_chart():
         if not app_state.is_authenticated() or app_state.role_name() not in STAFF_ROLES:
             return None
-        req("pp_view" in input)
-        if input.pp_view() != "pitch_type_check":
+        req("pp_tab" in input)
+        if _view() != "pitch_type_check":
             return None
         _ptc_tick()
         db = get_session()

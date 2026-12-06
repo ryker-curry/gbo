@@ -35,6 +35,11 @@ WEAK_KEYS = ("Weak %", "Jammed %", "Off the End %", "Clipped %")
 HITS = ("1B", "2B", "3B", "HR")
 MIN_PITCHES = 15      # fewer pitches of a type -> faded, not graded
 MIN_CELL = 5          # fewer pitches in a damage cell -> gray
+# Dec 2026, Ryker: a rate on a handful of chances (100% hit hard on 2 balls in
+# play, 97% chase on 6 pitches) reads as a fact to a coach. Below this many
+# chances (swings / pitches off the plate / balls in play / at-bats) the rate
+# shows as "—" instead.
+MIN_RATE_N = 5
 
 # (key, label, higher_is_better, "same" band). Bands are in the stat's own
 # units: percentage points, runs per 100, or batting-average points.
@@ -52,7 +57,7 @@ METRICS = [
 def _chase(pitches, loc):
     """Swings at Rapsodo-located pitches outside the zone / those pitches."""
     out = [p for p in pitches if p.game_pitch_id in loc and not is_in_zone(*loc[p.game_pitch_id])]
-    if not out:
+    if len(out) < MIN_RATE_N:
         return None
     return round(100.0 * sum(1 for p in out if p.pitch_outcome in SWING_OUTCOMES) / len(out), 1)
 
@@ -61,13 +66,17 @@ def _row_stats(row, pitches, loc):
     ab = row.get("At Bats") or 0
     tb = (row.get("1B") or 0) + 2 * (row.get("2B") or 0) + 3 * (row.get("3B") or 0) + 4 * (row.get("HR") or 0)
     weak_parts = [row.get(k) for k in WEAK_KEYS]
-    weak = round(sum(v for v in weak_parts if v is not None), 1) if row.get("Balls in Play") else None
+    bip = row.get("Balls in Play") or 0
+    enough_bip = bip >= MIN_RATE_N
+    weak = round(sum(v for v in weak_parts if v is not None), 1) if enough_bip else None
+    swings = row.get("Total Swings") or 0
     return {
         "type": row["Pitch Type"], "n": row["Total Pitches"], "usage": row["Pitch Usage %"],
-        "whiff": row["Whiff %"], "chase": _chase(pitches, loc), "hard": row["Hard Hit %"], "weak": weak,
+        "whiff": row["Whiff %"] if swings >= MIN_RATE_N else None, "chase": _chase(pitches, loc),
+        "hard": row["Hard Hit %"] if enough_bip else None, "weak": weak,
         "rv100": row["RV/100"], "bip": row["Balls in Play"],
-        "avg": round(row["Hits"] / ab, 3) if ab else None,
-        "slg": round(tb / ab, 3) if ab else None,
+        "avg": round(row["Hits"] / ab, 3) if ab >= MIN_RATE_N else None,
+        "slg": round(tb / ab, 3) if ab >= MIN_RATE_N else None,
         "k": row["K's"], "bb": (row.get("BB") or 0) + (row.get("HBP") or 0), "hits": row["Hits"], "hr": row["HR"],
     }
 

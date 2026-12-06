@@ -51,20 +51,22 @@ GUIDE = [
     {
         "key": "pitcher_profile", "title": "Pitcher Deep Dive", "who": "pitchers",
         "pages": ["Pitcher Deep Dive", "My Pitcher Deep Dive"],
-        "shows": "Everything about a pitcher in one place, filtered by dates, pitch type and game type. The View "
-                 "menu is grouped: Summary (Overview, Trends), Stuff & Shape (Metrics, Arsenal, Arsenal "
-                 "Plan), Command (Command & Execution, Zone) and Usage & Results (Results, Count Leverage, Sequencing).",
+        "shows": "Everything about a pitcher in one place, in five tabs: Summary, Arsenal, Command, Approach and "
+                 "Trends. Filter by season, one game, pitch type or opponent. Research holds the full-length, "
+                 "research-grade views (Overview grades, Metrics, Zone, Count Leverage, Seam Shift and more).",
         "use": [
-            "Overview: your line (IP, K, BB, WHIP, TBIP, FIP), plus stats vs D2, and your Stuff+/Location+/Pitching+ "
-            "grades overall and by pitch.",
-            "TBIP = bases you give up per inning (walks, HBP and hits, with a double counting 2, a homer 4). In college "
-            "each base turns into about half a run, so every free pass costs you -- lower is better.",
-            "Arsenal: each pitch's shape (velo, movement, spin) and its Stuff+ breakdown -- the bars show exactly "
-            "which traits add or take away from the grade, compared only to the same pitch type on our staff "
-            "(your slider vs our sliders).",
-            "Results: what hitters did against each pitch, vs RHH and LHH.",
+            "Summary: the coach's short version (best pitch, what's working, what to work on) and his key numbers "
+            "ranked against our staff.",
+            "Arsenal: one row per pitch (usage, velo, spin, break, Stuff+, whiff, CSW), the movement chart, the "
+            "Stuff+ breakdown, release and the Arsenal Plan.",
+            "Command: Zone Execution % -- how often he hit the spot the catcher called -- by pitch and count, which "
+            "way he misses, and the miss map.",
+            "Approach: what type of pitcher he is and how that type should attack, what hitters did against each "
+            "pitch, and his pitch-to-pitch sequencing.",
             "Trends: one point per game (or per week) so you can see if a stat is moving the right way. The "
             "thick line smooths out one-game noise; the dashed lines are the team and D2 averages.",
+            "A rate on only a few chances (fewer than 5 swings, balls in play or at-bats) shows as a dash instead "
+            "of a number that would swing wildly.",
         ],
         "good": [
             "Strike % around 65%+, first-pitch strikes 60%+, early & ahead often.",

@@ -109,6 +109,7 @@ def _grade(bs, loc=None):
         "csw": pct(sum(1 for p in bs if p.pitch_outcome in ("Called Strike", "Swing and Miss")), n),
         "whiff": pct(len(whiffs), len(swings)),
         "chase": pct(len(chases), len(out_zone)),
+        "swings": len(swings), "out_zone": len(out_zone),
         "in_play": len(in_play), "hits": len(hits),
     }
 

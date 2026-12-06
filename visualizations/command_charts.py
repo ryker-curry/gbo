@@ -484,7 +484,7 @@ def miss_map(pitches, throws):
     rows = (len(panels) + cols - 1) // cols
     titles = [
         f"<b>{pn['label']}</b> (n={pn['n']})<br>"
-        f"<span style='font-size:11px'>hit spot {100 * pn['hit'] / pn['n']:.0f}% · avg miss {pn['avg_miss']:.1f}\" · "
+        f"<span style='font-size:11px'>in the box {100 * pn['hit'] / pn['n']:.0f}% · avg miss {pn['avg_miss']:.1f}\" · "
         f"{_bias_text(*pn['mean'])}</span>"
         for pn in panels
     ]
