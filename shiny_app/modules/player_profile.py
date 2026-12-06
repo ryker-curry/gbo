@@ -58,6 +58,7 @@ import vald_display
 import hitting_tab_display
 from assessment_period import period_label
 import ui_helpers
+import stats_only
 
 
 def _fmt_height(inches):
@@ -310,7 +311,10 @@ def player_profile_server(input, output, session, app_state):
         meta = " · ".join(x for x in [f"#{p.jersey_number}" if p.jersey_number else None, pos, cls, f"{p.bats or '-'}/{p.throws or '-'}",
                                       " ".join(x for x in [_fmt_height(p.height_in), f"{float(p.weight_lb):.0f} lb" if p.weight_lb else None] if x) or None, p.hometown] if x)
         can_edit = app_state.role_name() != "Player"
-        actions = [ui.input_action_button("go_idp", "Add goal", class_="btn-outline-light"), ui.input_action_button("go_assess", "Log assessment", class_="btn-primary")] if can_edit else []
+        # Dec 2026, Ryker: stats-only mode (stats_only.py) -- no hero card,
+        # no goal/assessment buttons, stats tabs only.
+        stats_mode = stats_only.applies(app_state.role_name())
+        actions = [ui.input_action_button("go_idp", "Add goal", class_="btn-outline-light"), ui.input_action_button("go_assess", "Log assessment", class_="btn-primary")] if can_edit and not stats_mode else []
         # Called out in the subtitle whenever the season picker isn't on
         # "current" -- everything below (card, bucket scores, Mobility &
         # ROM, Assessments tab) is scoped to that past season's data,
@@ -347,7 +351,7 @@ def player_profile_server(input, output, session, app_state):
         hero = ui.div(card, ui.div(tiles, priorities), class_="gbo-profile-hero")
 
         # --- tabs ---
-        overview = ui.div(ui.output_ui("recent_games"), _overview_tab(bd, summ, pitches, bullpen, goals, mode))
+        overview = ui.div(ui.output_ui("recent_games"), None if stats_mode else _overview_tab(bd, summ, pitches, bullpen, goals, mode))
         breakdown_block = bucket_display.build_full_breakdown(bd, key_prefix="profile", mode=mode, changes=bd_changes,
                                                                      show_proposal=app_state.role_name() != "Player") if bd.get("total_score") is not None else ui_helpers.card(ui_helpers.empty_state("No scored assessments yet. Log Body Composition, Power, or Strength tests to populate the breakdown."))
         # Full History -- collapsed by default, same treatment the raw
@@ -372,7 +376,7 @@ def player_profile_server(input, output, session, app_state):
         dev_tab = _dev_tab(goals)
         video_tab = ui_helpers.card(*( [ui.div(ui.div(v.recorded_date.strftime("%b %d, %Y") if v.recorded_date else "—", class_="gbo-li-dt"), ui.div(ui.a(v.description or "Video", href=v.video_url, target="_blank") if v.video_url else (v.description or "Video")), class_="gbo-li") for v in videos] or [ui_helpers.empty_state("No video linked to this player yet. Pitch and swing clips upload from Bullpen Tracking, Hitter Tracking, and Video Import.")]), title="Video")
 
-        tabs = ui.navset_tab(
+        panels = [
             ui.nav_panel("Overview", ui.div(overview, class_="gbo-tab-body")),
             ui.nav_panel("Assessments", ui.div(assessments_tab, class_="gbo-tab-body")),
             ui.nav_panel("Mobility", ui.div(mobility_tab, class_="gbo-tab-body")),
@@ -397,13 +401,18 @@ def player_profile_server(input, output, session, app_state):
             # Oct 2026, Ryker: how each pitcher compensates -- staff only.
             *([ui.nav_panel("Compensation", ui.div(ui.output_ui("comp_tab"), class_="gbo-tab-body"))]
               if p.is_pitcher and app_state.role_name() != "Player" else []),
-            id="profile_tabs",
-            selected=_take_open_tab(p.player_id),
-        )
+        ]
+        open_tab = _take_open_tab(p.player_id)
+        if stats_mode:
+            keep = set(stats_only.PROFILE_TABS)
+            panels = [pn for pn in panels if pn.get_value() in keep]
+            if open_tab not in keep:
+                open_tab = None
+        tabs = ui.navset_tab(*panels, id="profile_tabs", selected=open_tab)
         # Oct 2026, Ryker: the profile is the coach's hub -- "Go to" buttons
         # and recent games open each page with this player already picked
         # (shiny_app/profile_links.py).
-        return ui.div(header, ui.output_ui("jump_bar"), hero, ui.div(tabs, style="margin-top:24px;"))
+        return ui.div(header, ui.output_ui("jump_bar"), None if stats_mode else hero, ui.div(tabs, style="margin-top:24px;"))
 
     @render.ui
     def comp_tab():

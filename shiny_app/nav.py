@@ -264,6 +264,18 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
         sections = [NavSection(s.title, [p for p in s.pages if p.key in keep]) for s in sections]
         sections = [s for s in sections if s.pages]
 
+    # Dec 2026, Ryker: stats-only until the player development model is
+    # done -- every role but Administrator keeps only stats pages
+    # (stats_only.py; GBO_STATS_ONLY=off on Posit brings everything back).
+    try:
+        import stats_only
+        if stats_only.applies(role_name):
+            keep = stats_only.allowed_pages(role_name)
+            sections = [NavSection(s.title, [p for p in s.pages if p.key in keep]) for s in sections]
+            sections = [s for s in sections if s.pages]
+    except ImportError:
+        pass
+
     return sections
 
 
@@ -316,11 +328,19 @@ MORE_TOOLS = "More tools"
 
 def simple_sidebar_groups(role_name):
     """Core (group, keys) list for a role, or None = full sidebar
-    (Administrator, Player, unknown roles)."""
+    (Administrator, Player, unknown roles). In stats-only mode
+    (stats_only.py) every role but Administrator -- Player included --
+    gets the stats sidebar instead."""
     try:
         import scout_mode
         if scout_mode.is_scout():
             return None   # Scouts get their short list in full, no 'More tools'
+    except ImportError:
+        pass
+    try:
+        import stats_only
+        if stats_only.applies(role_name):
+            return stats_only.sidebar_groups(role_name)
     except ImportError:
         pass
     return SIMPLE_SIDEBAR.get(role_name)

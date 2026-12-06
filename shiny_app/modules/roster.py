@@ -28,6 +28,7 @@ from models import Player, StaffPlayerAssignment, Assessment
 from bucket_system import compute_bucket_system, list_seasons, current_season_label, season_date_range, build_roster_batch_cache
 from assessment_period import period_label
 import ui_helpers
+import stats_only
 
 
 def _flag_for(bucket_data):
@@ -107,8 +108,8 @@ def roster_ui():
             ui.div(ui.input_select("season", "Season", _season_choices(), selected=current_season_label()), class_="gbo-filter"),
             ui.div(ui.input_select("pos", "Position", {"all": "All positions", "P": "Pitchers", "C": "Catchers", "IF": "Infield", "OF": "Outfield"}), class_="gbo-filter"),
             ui.div(ui.input_select("status", "Status", {"active": "Active", "all": "All", "injured": "Injured / medical hold", "inactive": "Inactive"}), class_="gbo-filter"),
-            ui.div(ui.input_select("flag", "Flag", {"any": "Any", "flag": "Priority only", "watch": "Attention + priority"}), class_="gbo-filter"),
-            ui.div(ui.input_select("sort", "Sort", {"flag": "Flagged first", "name": "Name", "recent": "Most recent test"}), class_="gbo-filter"),
+            ui.div(ui.input_select("flag", "Flag", {"any": "Any", "flag": "Priority only", "watch": "Attention + priority"}), class_="gbo-filter gbo-roster-dev"),
+            ui.div(ui.input_select("sort", "Sort", {"flag": "Flagged first", "name": "Name", "recent": "Most recent test"}), class_="gbo-filter gbo-roster-dev"),
             style="display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-bottom:16px;",
         ),
         ui.output_ui("table"),
@@ -217,10 +218,12 @@ def roster_server(input, output, session, app_state):
         n_active = sum(1 for r in rows if r["player"].active and (r["player"].status is None or r["player"].status.status_name == "Active"))
         n_inj = sum(1 for r in rows if r["player"].status is not None and r["player"].status.status_name in ("Injured", "Medical Hold"))
         n_flag = sum(1 for r in rows if r["flag"] == ui_helpers.STATUS_FLAG)
-        actions = [ui.input_action_button("go_setup", "Add or edit player", class_="btn-primary")] if app_state.can_edit_assessments() or app_state.role_name() in ("Administrator", "Head Coach", "Coach") else []
+        stats_mode = stats_only.applies(app_state.role_name())   # Dec 2026: no Player setup / flags
+        actions = [ui.input_action_button("go_setup", "Add or edit player", class_="btn-primary")] if not stats_mode and (app_state.can_edit_assessments() or app_state.role_name() in ("Administrator", "Head Coach", "Coach")) else []
         season_label = _selected_season() or None
         season_note = f" · Viewing {season_label} (historical)" if season_label and season_label != current_season_label() else ""
-        return ui_helpers.page_header("Players", f"{n_active} active · {n_inj} injured or on hold · {n_flag} priority flags{season_note}", actions=actions)
+        flags_note = "" if stats_mode else f" · {n_flag} priority flags"
+        return ui_helpers.page_header("Players", f"{n_active} active · {n_inj} injured or on hold{flags_note}{season_note}", actions=actions)
 
     @reactive.effect
     @reactive.event(input.go_setup)
@@ -233,6 +236,11 @@ def roster_server(input, output, session, app_state):
         if not rows:
             return ui_helpers.card(ui_helpers.empty_state("No players on the roster yet. Add one from Player setup."))
         pos_f, st_f, fl_f, sort = input.pos(), input.status(), input.flag(), input.sort()
+        # Dec 2026, Ryker: stats-only mode (stats_only.py) -- no flag /
+        # category / last-test columns or filters, alphabetical.
+        stats_mode = stats_only.applies(app_state.role_name())
+        if stats_mode:
+            fl_f, sort = "any", "name"
 
         def pos_group(p):
             name = p.player_position.position_name if p.player_position else ""
@@ -260,7 +268,8 @@ def roster_server(input, output, session, app_state):
         elif sort == "recent": out.sort(key=lambda r: (r["last"] or date.min), reverse=True)
         else: out.sort(key=lambda r: (r["player"].last_name, r["player"].first_name))
 
-        head = ui.tags.tr(*[ui.tags.th(h, class_="text-end" if i >= 7 else "") for i, h in enumerate(["#", "Player", "Pos", "B/T", "Class", "Status", "Flag", "Body", "Power", "Str", "Speed", "Arm", "Last test"])], ui.tags.th(""))
+        cols = ["#", "Player", "Pos", "B/T", "Class", "Status"] + ([] if stats_mode else ["Flag", "Body", "Power", "Str", "Speed", "Arm", "Last test"])
+        head = ui.tags.tr(*[ui.tags.th(h, class_="text-end" if i >= 7 else "") for i, h in enumerate(cols)], ui.tags.th(""))
         body = []
         for r in out:
             p, bd = r["player"], r["bd"]
@@ -270,14 +279,16 @@ def roster_server(input, output, session, app_state):
             last_cell = ui.tags.td(period_label(r["last"]), class_="text-end gbo-num", style="font-family:var(--gbo-mono);" + ("" if r["last"] and (date.today() - r["last"]).days <= 45 else "color:var(--gbo-status-watch);"))
             body.append(ui.tags.tr(
                 ui.tags.td(str(p.jersey_number or "—"), class_="gbo-num", style="font-family:var(--gbo-mono); color:var(--gbo-text-muted);"),
-                ui.tags.td(ui.tags.a(f"{p.first_name} {p.last_name}", href="#", class_="gbo-player-link", **{"data-player-id": str(p.player_id)}), title=r["why"]),
+                ui.tags.td(ui.tags.a(f"{p.first_name} {p.last_name}", href="#", class_="gbo-player-link", **{"data-player-id": str(p.player_id)}), title=None if stats_mode else r["why"]),
                 ui.tags.td(p.player_position.position_name if p.player_position else "—"),
                 ui.tags.td(f"{p.bats or '-'}/{p.throws or '-'}"),
                 ui.tags.td(cls or "—"),
                 ui.tags.td(st_chip),
-                ui.tags.td(ui_helpers.status_chip(r["flag"])),
-                _score_cell(bd, "body_comp_score"), _score_cell(bd, "power_score"), _score_cell(bd, "strength_score"), _score_cell(bd, "speed_score"), _score_cell(bd, "capacity_score"),
-                last_cell,
+                *([] if stats_mode else [
+                    ui.tags.td(ui_helpers.status_chip(r["flag"])),
+                    _score_cell(bd, "body_comp_score"), _score_cell(bd, "power_score"), _score_cell(bd, "strength_score"), _score_cell(bd, "speed_score"), _score_cell(bd, "capacity_score"),
+                    last_cell,
+                ]),
                 ui.tags.td(ui.tags.a("Profile", href="#", class_="gbo-player-link", style="color:var(--gbo-crimson); font-weight:600;", **{"data-player-id": str(p.player_id)})),
             ))
         table = ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table")
@@ -292,7 +303,8 @@ def roster_server(input, output, session, app_state):
           }});
         }})();""")
         return ui.div(
-            ui_helpers.card(ui.div(table, class_="table-responsive"), ui.div(f"{len(out)} of {len(rows)} players · category dots are red if any latest test is well behind the team, yellow if any is close, green otherwise · hover a name for the flag reason", class_="gbo-page-sub", style="margin-top:12px; font-size:.78rem;")),
+            ui_helpers.card(ui.div(table, class_="table-responsive"), ui.div(f"{len(out)} of {len(rows)} players" if stats_mode else f"{len(out)} of {len(rows)} players · category dots are red if any latest test is well behind the team, yellow if any is close, green otherwise · hover a name for the flag reason", class_="gbo-page-sub", style="margin-top:12px; font-size:.78rem;")),
+            ui.tags.style(".gbo-roster-dev{display:none !important;}") if stats_mode else None,
             js,
         )
 

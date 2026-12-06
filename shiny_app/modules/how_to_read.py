@@ -11,6 +11,7 @@ from shiny import module, ui, render
 
 import guide_content
 import nav
+import stats_only
 import ui_helpers
 
 CSS = """
@@ -84,6 +85,10 @@ def how_to_read_server(input, output, session, app_state):
         role, spec, isp = app_state.role_name(), app_state.coach_specialty(), app_state.is_pitcher()
         allowed = {p.title for s in nav.build_nav_sections(role, spec, isp) for p in s.pages}
         secs = _order_for(role, isp)
+        # Dec 2026, Ryker: stats-only mode (stats_only.py) -- no guide
+        # sections for pages this role can't open right now.
+        if stats_only.applies(role):
+            secs = [s for s in secs if any(t in allowed for t in s.get("pages") or [])]
         q = (input.q() or "").strip().lower()
         if q:
             secs = [s for s in secs if q in " ".join([s["title"], s["shows"], *s["use"], *s["good"]]).lower()]

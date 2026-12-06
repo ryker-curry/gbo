@@ -18,6 +18,7 @@ from analytics import weekly_report
 from visualizations.weekly_report_sheet import render_sheet
 
 import ui_helpers
+import stats_only
 import deep_link
 
 STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator")
@@ -232,6 +233,9 @@ def weekly_report_server(input, output, session, app_state):
             if _role() == "Player" and _my_pid(db) != pid:
                 return None
             rep = weekly_report.build_any(db, pid, w0)
+            # Dec 2026, Ryker: stats-only mode (stats_only.py) -- no goals section.
+            if rep and stats_only.applies(app_state.role_name()):
+                rep["goals"] = []
             if rep is None:
                 return None
             if not rep["active"]:

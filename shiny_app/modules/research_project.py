@@ -18,6 +18,7 @@ from shiny import module, ui, render, reactive, req
 
 import database
 import ui_helpers
+import stats_only
 from analytics import research_progress, research_analysis as ra, inflection as inf
 
 CSS = """
@@ -61,8 +62,11 @@ STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data
 @module.server
 def research_project_server(input, output, session, app_state):
     def _staff():
+        # Dec 2026, Ryker: in stats-only mode (stats_only.py) only the
+        # Administrator gets the checklist / analysis / dataset -- everyone
+        # else sees the study overview with no testing numbers.
         return (app_state.is_authenticated() and app_state.role_name() in STAFF_ROLES
-                and not database.in_guest_demo())
+                and not database.in_guest_demo() and not stats_only.applies(app_state.role_name()))
 
     @render.ui
     def body():
@@ -170,7 +174,7 @@ def research_project_server(input, output, session, app_state):
         return ui.div(
             ui_helpers.card(*intro, title="The study"),
             ui_helpers.card(*progress_ui, title="Data collection progress"),
-            ui_helpers.card(*tour, title="About this demo"),
+            ui_helpers.card(*tour, title="About this demo") if database.in_guest_demo() or app_state.is_guest() else None,
         )
 
 
