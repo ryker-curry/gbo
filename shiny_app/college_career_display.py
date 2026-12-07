@@ -81,6 +81,30 @@ def _charted_section(db, pid):
                        class_="text-muted small"))
 
 
+def career_sections(db, pid):
+    """The College Career tables for one player -- official season lines
+    (Pitt State + earlier schools) and the GBO-charted pitch data. Shared by
+    the Player Profile Career tab and My Stats (Dec 2026), so both always
+    show the same numbers. [] when nothing's on file."""
+    from models import Player
+    rows = db.query(CollegeSeasonStat).filter(CollegeSeasonStat.player_id == pid).all()
+    bat, bat_total, bat_partial = cc.career_rows(rows, "batting")
+    pit, pit_total, pit_partial = cc.career_rows(rows, "pitching")
+    sections = [
+        _section("Pitching", cc.PITCHING_COLUMNS, pit, pit_total, pit_partial),
+        _section("Batting", cc.BATTING_COLUMNS, bat, bat_total, bat_partial),
+    ]
+    # pitchers first for pitchers, hitters first for everyone else
+    p = db.query(Player).filter(Player.player_id == pid).first()
+    if p is not None and not p.is_pitcher:
+        sections.reverse()
+    sections = [s for s in sections if s is not None]
+    charted = _charted_section(db, pid)
+    if charted is not None:
+        sections.insert(1 if (p is None or p.is_pitcher) and sections else len(sections), charted)
+    return sections
+
+
 def register(input, output, session, app_state, profile_pid):
     """Call from player_profile_server. profile_pid(db) -> shown player id."""
     _tick = reactive.Value(0)
@@ -100,21 +124,7 @@ def register(input, output, session, app_state, profile_pid):
             if pid is None:
                 return ui_helpers.card(ui_helpers.empty_state("No player selected."))
             rows = db.query(CollegeSeasonStat).filter(CollegeSeasonStat.player_id == pid).all()
-            bat, bat_total, bat_partial = cc.career_rows(rows, "batting")
-            pit, pit_total, pit_partial = cc.career_rows(rows, "pitching")
-            sections = [
-                _section("Pitching", cc.PITCHING_COLUMNS, pit, pit_total, pit_partial),
-                _section("Batting", cc.BATTING_COLUMNS, bat, bat_total, bat_partial),
-            ]
-            # pitchers first for pitchers, hitters first for everyone else
-            from models import Player
-            p = db.query(Player).filter(Player.player_id == pid).first()
-            if p is not None and not p.is_pitcher:
-                sections.reverse()
-            sections = [s for s in sections if s is not None]
-            charted = _charted_section(db, pid)
-            if charted is not None:
-                sections.insert(1 if (p is None or p.is_pitcher) and sections else len(sections), charted)
+            sections = career_sections(db, pid)
             if not sections:
                 sections = [ui_helpers.empty_state("No college seasons on file yet." + (" Add one below." if _staff() else ""))]
             intro = ui.p("Official season stats from Pitt State and the schools he played at before. "

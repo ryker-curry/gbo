@@ -107,6 +107,17 @@ def player_game_stats_server(input, output, session, app_state):
             sections = []
             # Oct 2026: Baseball-Reference-style stat line (same as coach Season Stats).
             sections.extend(stat_line_display.stat_line_section(db, my_player, season_choice))
+            # Dec 2026, Ryker: his whole college career too -- official season
+            # lines from Pitt State and the schools before it, same tables as
+            # the Career tab on his profile. Shown whatever season is picked.
+            import college_career_display
+            career = college_career_display.career_sections(db, my_player.player_id)
+            if career:
+                sections.append(ui.h5("College career", class_="gbo-section-title", style="margin-top:18px;"))
+                sections.append(ui.p("Official season stats from Pitt State and the schools you played at before.",
+                                     class_="text-muted small"))
+                sections.extend(career)
+                sections.append(ui.hr())
 
             if not my_player.is_pitcher:
                 sections.append(ui.h5("Hitting", class_="gbo-section-title"))
