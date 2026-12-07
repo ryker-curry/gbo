@@ -92,7 +92,7 @@ def register(input, output, session, app_state, profile_pid):
     def college_career_tab():
         if not app_state.is_authenticated():
             return None
-        req("profile_tabs" in input and input.profile_tabs() == "College Career")
+        req("profile_tabs" in input and input.profile_tabs() == "Career")   # Dec 2026: Career tab
         _tick()
         db = get_session()
         try:

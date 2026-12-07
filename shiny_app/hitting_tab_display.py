@@ -14,6 +14,7 @@ import ui_helpers
 from database import get_session
 from analytics import hitting_summary as hs
 
+from sample_rules import PLUS_MIN_PA
 TAB = "Hitting"
 
 
@@ -85,6 +86,18 @@ def trend_svg(rows, key, roll_key, lo, hi, team=None, kind="pct", label=""):
     return "".join(out)
 
 
+def render_summary(player, season_label, mine, team):
+    """Player Profile Overview (Dec 2026): just the headline tiles vs team."""
+    if mine is None:
+        return None
+
+    def tv(src, key):
+        return hs.value(team, src, key) if team else None
+    head = _row(*[_tile(lbl, hs.value(mine, src, key), kind, tv(src, key), hib) for lbl, src, key, hib, kind in hs.HEADLINE])
+    return ui_helpers.card(head, _note(f"{mine['line']['PA']} plate appearances. Under each number: all position players "
+                                       "pooled, same season."), title="Hitting", right=season_label)
+
+
 def render_tab(player, season_label, mine, team, trend):
     if mine is None:
         return ui_helpers.card(ui_helpers.empty_state(f"No charted plate appearances for {season_label} yet."))
@@ -106,7 +119,8 @@ def render_tab(player, season_label, mine, team, trend):
              + [ui_helpers.kpi_tile(k, ln.get(k) if ln.get(k) is not None else "—") for k in ("R", "SB")]),
         _row(_tile("AVG", ln["AVG"], "avg", tv("line", "AVG")), _tile("OBP", ln["OBP"], "avg", tv("line", "OBP")),
              _tile("SLG", ln["SLG"], "avg", tv("line", "SLG")), _tile("OPS", ln["OPS"], "avg", tv("line", "OPS")),
-             ui_helpers.kpi_tile("OPS+", opsp if opsp is not None else "—", delta="100 = D2 average"),
+             ui_helpers.kpi_tile("OPS+", opsp if (opsp is not None and (ln["PA"] or 0) >= PLUS_MIN_PA) else "—",
+                                 delta=f"100 = D2 average · from {PLUS_MIN_PA} PA"),
              _tile("ISO", ln["ISO"], "avg", tv("line", "ISO")), _tile("BB/K", ln["BB/K"], "rate", tv("line", "BB/K"))),
         title="Results")
 
@@ -171,6 +185,25 @@ def register(input, output, session, app_state, profile_pid, season_label_fn):
 
     def _open():
         return "profile_tabs" in input and input.profile_tabs() == TAB
+
+    @render.ui
+    def hitting_summary():
+        """Overview tab: the season's headline hitting tiles."""
+        if not app_state.is_authenticated():
+            return None
+        req("profile_tabs" in input and input.profile_tabs() == "Overview")
+        label = season_label_fn()
+        start, end = season_date_range(label)
+        db = get_session()
+        try:
+            pid = profile_pid(db)
+            player = db.query(Player).filter(Player.player_id == pid).first() if pid else None
+            if player is None:
+                return None
+            mine, team, _trend, _p = hs.load(db, player, date_from=start, date_to=(end - timedelta(days=1)) if end else None)
+            return render_summary(player, label, mine, team)
+        finally:
+            db.close()
 
     @render.ui
     def hitting_tab():

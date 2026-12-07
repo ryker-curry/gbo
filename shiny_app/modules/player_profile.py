@@ -298,14 +298,26 @@ def player_profile_server(input, output, session, app_state):
             # Nov 2026, Ryker: position players get a Hitting tab instead of
             # Pitching; a pitcher who also has charted plate appearances gets both.
             from models import GamePitch
-            hits = (not p.is_pitcher) or db.query(GamePitch.game_pitch_id).filter(
+            # Dec 2026, Ryker: "hide anything with no data" -- a tab only
+            # shows when it has something in it. Hitting now needs charted
+            # plate appearances for everyone (not just pitchers).
+            hits = db.query(GamePitch.game_pitch_id).filter(
                 ((GamePitch.is_our_team_batting.is_(True)) & (GamePitch.our_player_id == pid))
                 | ((GamePitch.is_our_team_batting.is_(False)) & (GamePitch.opponent_our_player_id == pid))).first() is not None
-            return _render(p, bd, last_date, last_cat, bullpen, pitches, n_bullpens, goals, videos, mode, app_state, history_panels, game_fastball_summ, game_pitches, season_label, game_pitching_extras, show_hitting=hits, bd_changes=bd_changes)
+            from models import ValdTest, CollegeSeasonStat, WhoopConnection
+            has = {
+                "vald": db.query(ValdTest.vald_test_id).filter(ValdTest.player_id == pid).first() is not None,
+                "college": db.query(CollegeSeasonStat.player_id).filter(CollegeSeasonStat.player_id == pid).first() is not None,
+                "rapsodo": db.query(RapsodoPitch.rapsodo_pitch_id).filter(RapsodoPitch.player_id == pid).first() is not None,
+                "whoop": db.query(WhoopConnection.player_id).filter(WhoopConnection.player_id == pid,
+                                                                    WhoopConnection.active.is_(True)).first() is not None,
+            }
+            return _render(p, bd, last_date, last_cat, bullpen, pitches, n_bullpens, goals, videos, mode, app_state, history_panels, game_fastball_summ, game_pitches, season_label, game_pitching_extras, show_hitting=hits, bd_changes=bd_changes, has=has)
         finally:
             db.close()
 
-    def _render(p, bd, last_date, last_cat, bullpen, pitches, n_bullpens, goals, videos, mode, app_state, history_panels, game_fastball_summ, game_pitches, game_season_label, game_pitching_extras=(0, 0, 0), show_hitting=False, bd_changes=None):
+    def _render(p, bd, last_date, last_cat, bullpen, pitches, n_bullpens, goals, videos, mode, app_state, history_panels, game_fastball_summ, game_pitches, game_season_label, game_pitching_extras=(0, 0, 0), show_hitting=False, bd_changes=None, has=None):
+        has = has or {}
         pos = p.player_position.position_name if p.player_position else None
         cls = p.player_class.class_name if p.player_class else None
         meta = " · ".join(x for x in [f"#{p.jersey_number}" if p.jersey_number else None, pos, cls, f"{p.bats or '-'}/{p.throws or '-'}",
@@ -336,72 +348,87 @@ def player_profile_server(input, output, session, app_state):
         # Pitching tab below, which are both explicitly about the
         # latest bullpen session, not the hero card.
 
-        card = ui_helpers.show_card(p, bd, summ, flag, fastball_summary=game_fastball_summ)
-        tiles = ui.div(
-            ui_helpers.kpi_tile("Status", ui_helpers.status_chip(flag), delta=f"{len(pris)} development {'priority' if len(pris) == 1 else 'priorities'}" if pris else "No flags"),
-            ui_helpers.kpi_tile("Last assessed", period_label(last_date), delta=f"{last_cat}" if last_date else "No assessments yet"),
-            ui_helpers.kpi_tile("Movement flag", (mf.get("color") or "—").title(), delta=mf.get("reason") or ("Score " + str(mf.get("score")) if mf.get("score") is not None else "Not assessed"), status="flag" if mf.get("color") == "red" else "watch" if mf.get("color") in ("yellow", "orange") else None),
-            class_="gbo-kpi-row", style="margin-bottom:16px;",
-        )
-        # Left blank for now (Aug 2026, Ryker's call) -- was populated
-        # from _priorities(bd) (worst bucket-system/ROM metrics). pris
-        # is still computed above and still drives the Status tile and
-        # the hero card's flag color, just no longer rendered here.
-        priorities = ui_helpers.card(title="Development priorities")
-        hero = ui.div(card, ui.div(tiles, priorities), class_="gbo-profile-hero")
+        # Dec 2026, Ryker: development priorities stay out for now -- no
+        # priorities box, no priority count / status chip (they disagreed
+        # with the testing dots). Tiles show only when there's data.
+        card = ui_helpers.show_card(p, bd, summ, ui_helpers.STATUS_NEUTRAL, fastball_summary=game_fastball_summ)
+        open_goals = [g for g in goals if not (g.status and g.status.status_name == "Completed")]
+        tile_list = []
+        if last_date:
+            tile_list.append(ui_helpers.kpi_tile("Last assessed", period_label(last_date), delta=f"{last_cat}"))
+        if mf.get("color"):
+            tile_list.append(ui_helpers.kpi_tile("Movement flag", mf["color"].title(), delta=mf.get("reason") or ("Score " + str(mf.get("score")) if mf.get("score") is not None else None), status="flag" if mf.get("color") == "red" else "watch" if mf.get("color") in ("yellow", "orange") else None))
+        if open_goals:
+            tile_list.append(ui_helpers.kpi_tile("Open goals", len(open_goals), delta=open_goals[0].description[:40]))
+        tiles = ui.div(*tile_list, class_="gbo-kpi-row", style="margin-bottom:16px;") if tile_list else None
+        hero = ui.div(card, ui.div(tiles), class_="gbo-profile-hero")
 
-        # --- tabs ---
-        overview = ui.div(ui.output_ui("recent_games"), None if stats_mode else _overview_tab(bd, summ, pitches, bullpen, goals, mode))
-        breakdown_block = bucket_display.build_full_breakdown(bd, key_prefix="profile", mode=mode, changes=bd_changes,
-                                                                     show_proposal=app_state.role_name() != "Player") if bd.get("total_score") is not None else ui_helpers.card(ui_helpers.empty_state("No scored assessments yet. Log Body Composition, Power, or Strength tests to populate the breakdown."))
-        # Full History -- collapsed by default, same treatment the raw
-        # history table always got on the (now data-entry-only)
-        # Assessments page. Only categories with real data get a panel,
-        # so an unused category (e.g. Baseball Performance, still an
-        # empty placeholder) doesn't show up as a dead accordion row.
-        history_block = (
-            ui.div(
-                ui.h5("Full History", class_="gbo-section-title", style="margin-top:20px;"),
-                ui.accordion(*history_panels, open=False, id=None),
-            )
-            if history_panels else None
-        )
-        assessments_tab = ui.div(ui.output_ui("archetype_card"), breakdown_block, history_block)
+        # --- tabs (Dec 2026, Ryker): Overview, Pitching / Hitting, Testing,
+        # Development, Career (+ Recovery with a WHOOP, staff Research).
+        # A tab only shows when it has data. ---
+        staff = app_state.role_name() != "Player"
+        season_line = []
+        if game_pitches:
+            season_line.append(_pitching_results_card(game_pitches, game_season_label, game_pitching_extras))
+        if show_hitting:
+            season_line.append(ui.output_ui("hitting_summary"))
+        goals_card = None
+        if open_goals and not stats_mode:
+            goals_card = ui_helpers.card(*[ui.div(ui.div(ui.tags.b(g.description[:80]), ui.span(f" — {g.category.category_name}" if g.category else "", style="color:var(--gbo-text-muted)"), ui.span(f" · due {g.target_date.strftime('%b %d')}" if g.target_date else "", style="color:var(--gbo-text-muted)")), ui_helpers.status_chip("neutral", g.status.status_name if g.status else "Open"), class_="gbo-li") for g in open_goals[:4]],
+                                         title="Active goals", right=f"{len(open_goals)} open")
+        overview = ui.div(*season_line, ui.output_ui("recent_games"), goals_card, class_="gbo-stack")
+
+        # Testing: assessments + mobility + VALD, each only with data.
+        testing = []
+        if bd.get("total_score") is not None:
+            testing.append(bucket_display.build_full_breakdown(bd, key_prefix="profile", mode=mode, changes=bd_changes, show_proposal=staff))
+        if history_panels:
+            testing.append(ui.div(ui.h5("Full History", class_="gbo-section-title", style="margin-top:20px;"),
+                                  ui.accordion(*history_panels, open=False, id=None)))
         rom = bd.get("mobility_rom_report") or []
-        mobility_tab = ui.div(
-            ui.div(bucket_display.build_movement_flag_ring(mf, rom, key_prefix="profile", mode=mode) if mf else None, style="margin-bottom:16px;"),
-            ui_helpers.card(bucket_display.build_mobility_rom_report(rom) if rom else ui_helpers.empty_state("No Mobility & ROM assessment yet."), title="Mobility & ROM", right="threshold-based, not percentile"),
-        )
-        pitching_tab = _pitching_tab(p, bullpen, pitches, summ, n_bullpens, game_pitches, game_season_label, game_pitching_extras)
-        dev_tab = _dev_tab(goals)
-        video_tab = ui_helpers.card(*( [ui.div(ui.div(v.recorded_date.strftime("%b %d, %Y") if v.recorded_date else "—", class_="gbo-li-dt"), ui.div(ui.a(v.description or "Video", href=v.video_url, target="_blank") if v.video_url else (v.description or "Video")), class_="gbo-li") for v in videos] or [ui_helpers.empty_state("No video linked to this player yet. Pitch and swing clips upload from Bullpen Tracking, Hitter Tracking, and Video Import.")]), title="Video")
+        if mf or rom:
+            testing.append(ui.h5("Mobility & ROM", class_="gbo-section-title", style="margin-top:24px;"))
+            if mf:
+                testing.append(ui.div(bucket_display.build_movement_flag_ring(mf, rom, key_prefix="profile", mode=mode), style="margin-bottom:16px;"))
+            if rom:
+                testing.append(ui_helpers.card(bucket_display.build_mobility_rom_report(rom), title="Mobility & ROM", right="threshold-based, not percentile"))
+        if has.get("vald"):
+            testing.append(ui.h5("VALD (reference only)", class_="gbo-section-title", style="margin-top:24px;"))
+            testing.append(ui.output_ui("vald_tab"))
 
-        panels = [
-            ui.nav_panel("Overview", ui.div(overview, class_="gbo-tab-body")),
-            ui.nav_panel("Assessments", ui.div(assessments_tab, class_="gbo-tab-body")),
-            ui.nav_panel("Mobility", ui.div(mobility_tab, class_="gbo-tab-body")),
-            # Nov 2026, Ryker: raw VALD ForceDecks / ForceFrame results -- reference
-            # only, not scored (shiny_app/vald_display.py).
-            ui.nav_panel("VALD Testing", ui.div(ui.output_ui("vald_tab"), class_="gbo-tab-body")),
-            *([ui.nav_panel("Pitching", ui.div(pitching_tab, class_="gbo-tab-body"))] if p.is_pitcher or pitches else []),
-            *([ui.nav_panel("Hitting", ui.div(ui.output_ui("hitting_tab"), class_="gbo-tab-body"))] if show_hitting else []),
-            ui.nav_panel("Development", ui.div(dev_tab, class_="gbo-tab-body")),
-            ui.nav_panel("Video", ui.div(video_tab, class_="gbo-tab-body")),
-            # Nov 2026, Ryker: official college seasons (PSU + previous schools).
-            ui.nav_panel("College Career", ui.div(ui.output_ui("college_career_tab"), class_="gbo-tab-body")),
-            # Nov 2026, Ryker: season-to-season development (Rapsodo history +
-            # game numbers) -- shiny_app/career_development_display.py.
-            *([ui.nav_panel("Career Development", ui.div(ui.output_ui("career_dev_tab"), class_="gbo-tab-body"))]
-              if p.is_pitcher else []),
-            # Oct 2026, Ryker: WHOOP pilot -- sleep / HRV / recovery vs
-            # performance. Nov 2026: staff see it for every player; a
-            # player sees it on his own profile only if he has a WHOOP.
-            *([ui.nav_panel("Recovery", ui.div(ui.output_ui("recovery_tab"), class_="gbo-tab-body"))]
-              if _recovery_visible(p.player_id) else []),
-            # Oct 2026, Ryker: how each pitcher compensates -- staff only.
-            *([ui.nav_panel("Compensation", ui.div(ui.output_ui("comp_tab"), class_="gbo-tab-body"))]
-              if p.is_pitcher and app_state.role_name() != "Player" else []),
-        ]
+        dev = []
+        if goals and not stats_mode:
+            dev.append(_dev_tab(goals))
+        if videos:
+            dev.append(ui_helpers.card(*[ui.div(ui.div(v.recorded_date.strftime("%b %d, %Y") if v.recorded_date else "—", class_="gbo-li-dt"), ui.div(ui.a(v.description or "Video", href=v.video_url, target="_blank") if v.video_url else (v.description or "Video")), class_="gbo-li") for v in videos], title="Video"))
+
+        career = []
+        if has.get("college") or staff:          # staff: the add-a-season form lives here
+            career.append(ui.output_ui("college_career_tab"))
+        if p.is_pitcher and has.get("rapsodo"):
+            career.append(ui.output_ui("career_dev_tab"))
+
+        def _panel(title, *content):
+            return ui.nav_panel(title, ui.div(*content, class_="gbo-tab-body"))
+
+        panels = [_panel("Overview", overview)]
+        if game_pitches or pitches:
+            panels.append(_panel("Pitching", _pitching_tab(p, bullpen, pitches, summ, n_bullpens, game_pitches, game_season_label, game_pitching_extras)))
+        if show_hitting:
+            panels.append(_panel("Hitting", ui.output_ui("hitting_tab")))
+        if testing:
+            panels.append(_panel("Testing", *testing))
+        if dev:
+            panels.append(_panel("Development", *dev))
+        if career:
+            panels.append(_panel("Career", *career))
+        # Oct 2026, Ryker: WHOOP pilot. Dec 2026: only once a WHOOP is connected.
+        if has.get("whoop"):
+            panels.append(_panel("Recovery", ui.output_ui("recovery_tab")))
+        # Staff-only research: athlete archetype + (pitchers) compensation.
+        if staff:
+            panels.append(_panel("Research", ui.output_ui("archetype_card"),
+                                 ui.output_ui("comp_tab") if p.is_pitcher else None))
         open_tab = _take_open_tab(p.player_id)
         if stats_mode:
             keep = set(stats_only.PROFILE_TABS)
@@ -420,7 +447,7 @@ def player_profile_server(input, output, session, app_state):
         once the tab exists (staff, pitcher), computed when opened."""
         if not app_state.is_authenticated() or app_state.role_name() == "Player":
             return None
-        req("profile_tabs" in input and input.profile_tabs() == "Compensation")
+        req("profile_tabs" in input and input.profile_tabs() == "Research")
         from analytics import compensation as comp, velo_fade
         from analytics.bullpen_metrics import pitch_type_label
         from models import PitcherAvailability, RapsodoPitch
@@ -661,7 +688,7 @@ def player_profile_server(input, output, session, app_state):
         """Force-plate / jump archetype (analytics/athlete_archetype.py)."""
         if not app_state.is_authenticated():
             return None
-        req("profile_tabs" in input and input.profile_tabs() == "Assessments")
+        req("profile_tabs" in input and input.profile_tabs() == "Research")
         from analytics import athlete_archetype as aa
         import archetype_display as ad
         _arch_tick()
@@ -721,7 +748,10 @@ def player_profile_server(input, output, session, app_state):
         different player or a plain deep link resets it."""
         with reactive.isolate():
             ot = _open_tab.get()
-        return ot[1] if ot and ot[0] == pid else None
+        tab = ot[1] if ot and ot[0] == pid else None
+        # Dec 2026: old tab names (deep links) -> the new tabs.
+        return {"Compensation": "Research", "Assessments": "Testing", "Mobility": "Testing", "VALD Testing": "Testing",
+                "College Career": "Career", "Career Development": "Career", "Video": "Development"}.get(tab, tab)
 
     def _make_idp_goal(i):
         ctx = _comp_ctx.get()
@@ -829,6 +859,22 @@ def player_profile_server(input, output, session, app_state):
         goals_card = ui_helpers.card(*([ui.div(ui.div(ui.tags.b(g.description[:80]), ui.span(f" — {g.category.category_name}" if g.category else "", style="color:var(--gbo-text-muted)"), ui.span(f" · due {g.target_date.strftime('%b %d')}" if g.target_date else "", style="color:var(--gbo-text-muted)")), ui_helpers.status_chip("neutral", g.status.status_name if g.status else "Open"), class_="gbo-li") for g in open_goals] or [ui_helpers.empty_state("No development goals yet. Coaches add them from the IDP page.")]), title="Active goals", right=f"{len(open_goals)} open")
         right = ui.div(rings, latest_pen, goals_card, class_="gbo-stack")
         return ui.div(left, right, class_="gbo-grid gbo-grid-2", style="align-items:start;")
+
+    def _pitching_results_card(game_pitches, game_season_label, game_pitching_extras=(0, 0, 0)):
+        """Season game line (Overview + Pitching tab)."""
+        extra_runs, extra_outs, extra_unearned = game_pitching_extras
+        line = compute_pitching_line(game_pitches, extra_earned_runs=extra_runs, extra_outs=extra_outs, extra_unearned_runs=extra_unearned)
+        return ui_helpers.card(ui.div(
+            ui_helpers.kpi_tile("IP", line["IP"]),
+            ui_helpers.kpi_tile("Pitches", line["Pitches"]),
+            ui_helpers.kpi_tile("K", line["K"]),
+            ui_helpers.kpi_tile("BB", line["BB"]),
+            ui_helpers.kpi_tile("ERA", f"{line['ERA']:.2f}" if line["ERA"] is not None else "—"),
+            ui_helpers.kpi_tile("WHIP", f"{line['WHIP']:.2f}" if line["WHIP"] is not None else "—"),
+            ui_helpers.kpi_tile("FIP", f"{line['FIP']:.2f}" if line["FIP"] is not None else "—"),
+            ui_helpers.kpi_tile("Strike %", f"{line['Strike %']:.1f}%" if line["Strike %"] is not None else "—"),
+            class_="gbo-kpi-row",
+        ), title="Pitching", right=game_season_label)
 
     def _pitching_tab(p, bullpen, pitches, summ, n_bullpens, game_pitches, game_season_label, game_pitching_extras=(0, 0, 0)):
         if not p.is_pitcher and not pitches and not game_pitches:

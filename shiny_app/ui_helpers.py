@@ -533,9 +533,12 @@ def show_card(player, bucket_data, pitch_summary=None, flag="neutral", fastball_
     # both modules have finished loading) sidesteps that entirely.
     from bucket_display import composite_score_status
 
-    def bar(label, value, display=None, lo=0, hi=100, status=None):
+    def bar(label, value, display=None, lo=0, hi=100, status=None, wide=False):
+        # Dec 2026: wide=True (VELO / SPIN) takes the card's full width so
+        # "86.2 / 88.3 max" stays on one line instead of wrapping.
+        cls = "gbo-at gbo-at-wide" if wide else "gbo-at"
         if value is None:
-            return ui.div(ui.span(label, class_="l"), ui.div(ui.div(class_="neutral", style="width:0"), class_="b"), ui.span("—", class_="v"), class_="gbo-at")
+            return ui.div(ui.span(label, class_="l"), ui.div(ui.div(class_="neutral", style="width:0"), class_="b"), ui.span("—", class_="v"), class_=cls)
         pct = max(0, min(100, (float(value) - lo) / (hi - lo) * 100))
         # Ryker's ask (Sept 2026): BODY/PWR/STR/SPD/ARM are the same
         # 0-100 bucket composite scores build_score_rings' Body Comp/
@@ -552,7 +555,7 @@ def show_card(player, bucket_data, pitch_summary=None, flag="neutral", fastball_
         # caller explicitly passes status=.
         is_bucket_score = lo == 0 and hi == 100
         st = status or (composite_score_status(value) if is_bucket_score else ("gold" if pct >= 90 else status_from_percentile(pct)))
-        return ui.div(ui.span(label, class_="l"), ui.div(ui.div(class_=st, style=f"width:{pct:.0f}%"), class_="b"), ui.span(display if display is not None else f"{float(value):.0f}", class_="v"), class_="gbo-at")
+        return ui.div(ui.span(label, class_="l"), ui.div(ui.div(class_=st, style=f"width:{pct:.0f}%"), class_="b"), ui.span(display if display is not None else f"{float(value):.0f}", class_="v"), class_=cls)
 
     def flag_bar(label, color, count):
         """Solid-color status bar, NOT a percentile fill (Aug 2026,
@@ -619,7 +622,7 @@ def show_card(player, bucket_data, pitch_summary=None, flag="neutral", fastball_
 
         velo_display = _avg_max_display(v, mv, lambda x: f"{x:.1f}")
         spin_display = _avg_max_display(sp, msp, lambda x: f"{x:,.0f}")
-        attrs += [bar("VELO", v, velo_display, 70, 100), bar("SPIN", sp, spin_display, 1500, 2800)]
+        attrs += [bar("VELO", v, velo_display, 70, 100, wide=True), bar("SPIN", sp, spin_display, 1500, 2800, wide=True)]
 
     pos = player.player_position.position_name if getattr(player, "player_position", None) else None
     cls = player.player_class.class_name if getattr(player, "player_class", None) else None

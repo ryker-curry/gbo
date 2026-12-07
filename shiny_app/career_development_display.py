@@ -20,7 +20,7 @@ import career_development as cd
 import ui_helpers
 from pitch_type_config import get_pitch_color
 
-TAB = "Career Development"
+TAB = "Career"   # Dec 2026: shares the Career tab with College Career
 TO_COLOR = "var(--gbo-crimson)"
 FROM_COLOR = "var(--gbo-gold)"
 MUTED = "var(--gbo-text-muted)"

@@ -661,6 +661,8 @@ hr { border-color: var(--gbo-border); opacity: 1; }
 .gbo-at .b > div { height: 100%; border-radius: 3px; background: var(--gbo-status-good); }
 .gbo-at .b > .good { background: var(--gbo-status-good); } .gbo-at .b > .watch { background: var(--gbo-status-watch); } .gbo-at .b > .flag { background: var(--gbo-status-flag); } .gbo-at .b > .gold { background: var(--gbo-gold); } .gbo-at .b > .neutral { background: var(--gbo-border-strong); }
 .gbo-at .v { text-align: right; font-family: var(--gbo-mono); font-size: .78rem; color: var(--gbo-text); font-variant-numeric: tabular-nums; }
+.gbo-at-wide { grid-column: 1 / -1; grid-template-columns: 40px 1fr auto; }
+.gbo-at-wide .v { white-space: nowrap; }
 .gbo-show-ft { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--gbo-border); padding-top: 10px; font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; color: var(--gbo-text-muted); font-weight: 600; }
 .gbo-show-ft img { width: 16px; height: 20px; object-fit: contain; }
 .gbo-show-ft .rt { margin-left: auto; color: var(--tier); }

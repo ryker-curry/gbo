@@ -75,7 +75,7 @@ def test_breakdown_groups_split_into_tabs():
 
 def test_bucket_bars_last_test_median_and_summary():
     """Nov 2026 bucket bars: last-test ring on today's scale, team-median
-    tick, and the Biggest gain / Went down summary."""
+    tick, and the Biggest gain / Got worse summary."""
     import datetime as dt
     import bucket_display
     team = [16.0, 15.0, 14.0, 13.0, 12.0]          # he's the 15.0
@@ -95,7 +95,7 @@ def test_bucket_bars_last_test_median_and_summary():
     assert "team median 88" in html and "left:86%" in html
     s = str(bucket_display.change_summary([m], ch))
     assert "Biggest gain" in s and "CMJ Height" in s
-    assert "Went down" in s and "Concentric Duration" in s and "now below team median" in s
+    assert "Got worse" in s and "Concentric Duration" in s and "now below team median" in s
     assert bucket_display.change_summary([m], {}) is None
     # target-scored rows (Body Comp proposal scale) never get markers
     t = {"Body Weight": {"raw": 190.0, "percentile": 97, "unit": "lb", "target": 195.0, "direction": "higher",

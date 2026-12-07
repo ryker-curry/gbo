@@ -229,7 +229,7 @@ def register(input, output, session, app_state, profile_pid):
     def vald_tab():
         if not app_state.is_authenticated():
             return None
-        req("profile_tabs" in input and input.profile_tabs() == "VALD Testing")
+        req("profile_tabs" in input and input.profile_tabs() == "Testing")   # Dec 2026: VALD lives in Testing
         db = get_session()
         try:
             pid = profile_pid(db)

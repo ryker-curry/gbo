@@ -633,8 +633,17 @@ def bar_legend():
     return ui.p(BAR_LEGEND_TEXT, class_="text-muted small")
 
 
+def _arrow(delta):
+    """Dec 2026: the arrow shows which way the number moved (body fat down =
+    ▼), matching the bars; "Biggest gain" / "Got worse" says good or bad."""
+    try:
+        return "▲" if float(delta) > 0 else "▼"
+    except (TypeError, ValueError):
+        return ""
+
+
 def change_summary(metric_dicts, changes):
-    """"Biggest gain" / "Went down" lines for one bucket, by how far each
+    """"Biggest gain" / "Got worse" lines for one bucket, by how far each
     bar moved since the last test (percentile points on today's scale, so
     different units compare). None when nothing changed."""
     if not changes:
@@ -656,7 +665,7 @@ def change_summary(metric_dicts, changes):
     if gains:
         _pts, name, c, d = max(gains, key=lambda m: m[0])
         items.append(ui.div(ui.span(class_="gbo-sum-dot better"),
-                            ui.div(ui.strong("Biggest gain"), ui.span(f"{name}, ▲ {_fmt_delta(c['delta'], d['unit'])}"),
+                            ui.div(ui.strong("Biggest gain"), ui.span(f"{name}, {_arrow(c['delta'])} {_fmt_delta(c['delta'], d['unit'])}"),
                                    class_="gbo-sum-text")))
     drops = sorted([m for m in moves if m[2]["better"] is False], key=lambda m: m[0])
     if drops:
@@ -664,9 +673,9 @@ def change_summary(metric_dicts, changes):
         for _pts, name, c, d in drops[:2]:
             med = d.get("team_median_pct")
             below = " (now below team median)" if med is not None and d["percentile"] < med else ""
-            parts.append(f"{name}, ▼ {_fmt_delta(c['delta'], d['unit'])}{below}")
+            parts.append(f"{name}, {_arrow(c['delta'])} {_fmt_delta(c['delta'], d['unit'])}{below}")
         items.append(ui.div(ui.span(class_="gbo-sum-dot worse"),
-                            ui.div(ui.strong("Went down"), ui.span("; ".join(parts)), class_="gbo-sum-text")))
+                            ui.div(ui.strong("Got worse"), ui.span("; ".join(parts)), class_="gbo-sum-text")))
     return ui.div(*items, class_="gbo-change-summary") if items else None
 
 
