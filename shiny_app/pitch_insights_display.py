@@ -360,6 +360,37 @@ def coach_summary_html(s, name, label):
     return CSS + _sec("Coach summary", "", body)
 
 
+def hitter_summary_html(s, name, label):
+    """Hitter Deep Dive Summary tab (Dec 2026): hitter twin of
+    coach_summary_html. s = analytics.hitter_report.profile_summary()."""
+    from analytics.hitter_report import _fmtv
+    if not s["pa"]:
+        return CSS + _sec("Coach summary", "", "<p class='small text-muted'>No plate appearances in this range yet.</p>")
+    head = (f'<p class="text-muted small gbo-seq-how">{_e(name)} · {_e(label)} · {s["pa"]} PA. '
+            '▲ better than the D2 average (or the team), ▼ below it, ● about the same. Hover a box for what it means.</p>')
+    tiles = []
+    for r in s["tiles"]:
+        ref = (f"D2 avg {_fmtv(r['kind'], r['d2'])}" if r.get("d2") is not None
+               else (f"team {_fmtv(r['kind'], r['team'])}" if r.get("team") is not None else ""))
+        m = _MARK.get(r.get("mark"))
+        badge = f'<span style="color:{m[1]};font-weight:700">{m[0]}</span> ' if m else ""
+        small = "small sample" if r.get("mark") is None and r.get("you") is not None else ref
+        tiles.append(f'<div class="gbo-pi-tile" title="{_e(r.get("means", ""))}"><b>{badge}{_fmtv(r["kind"], r.get("you"))}</b>'
+                     f'<span>{_e(r["label"])}<br>{_e(small)}</span></div>')
+
+    def lst(items, empty):
+        return ('<ul class="gbo-pi-lines">' + "".join(f"<li>{_e(x)}</li>" for x in items) + "</ul>") if items \
+            else f"<p class='small text-muted'>{empty}</p>"
+    body = (head + '<div class="gbo-pi-tiles">' + "".join(tiles) + "</div>"
+            + '<div class="gbo-pi-vs" style="margin-top:6px">'
+            + f'<div style="border-left:3px solid #3FB27F;padding-left:10px"><div class="small" style="font-weight:700">'
+              f'WHAT\'S WORKING</div>{lst(s["good"], "Nothing stands out above D2 or the team yet.")}</div>'
+            + f'<div style="border-left:3px solid #D64545;padding-left:10px"><div class="small" style="font-weight:700">'
+              f'WHAT TO WORK ON</div>{lst(s["bad"], "Nothing stands out as a problem in the numbers.")}</div>'
+            + "</div>")
+    return CSS + _sec("Coach summary", "", body)
+
+
 # ---------------------------------------------------------------------------
 # Pitcher Type + attack plan (analytics/pitcher_type.py)
 # ---------------------------------------------------------------------------

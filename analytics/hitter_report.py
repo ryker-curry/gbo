@@ -268,3 +268,21 @@ def range_report(db, player_id, game_ids, label):
             "sd": b["sd"], "zones": hz.hot_zones(pitches), "zones_label": None,
             "pt": b["pt"], "attack_lines": b["attack_lines"], "fp": b["fp"],
             "pa_log": None, "goals": idp_goals(db, player_id), "game_log": log}
+
+
+# Dec 2026 (Hitter Deep Dive Summary tab, staff only): the same key numbers
+# and takeaways as the Hitter Report, for whatever window the page is on.
+SUMMARY_TILES = ("OBP", "SLG", "Swing Decision %", "Chase %", "K%", "Hard contact %")
+
+
+def profile_summary(db, pitches, team_by_player):
+    """{"pa", "tiles", "good", "bad"} for the given pitches (already filtered
+    by the page) vs the team over the same window."""
+    if not pitches:
+        return {"pa": 0, "tiles": [], "good": [], "bad": []}
+    b = _bundle(db, pitches)
+    team = team_average({k: v for k, v in (team_by_player or {}).items() if v})
+    rows = key_rows(b["core"], None, team)
+    good, bad = takeaways(rows, b["pt"], b["sd"], b["core"]["PA"])
+    by = {r["key"]: r for r in rows}
+    return {"pa": b["core"]["PA"], "tiles": [by[k] for k in SUMMARY_TILES if k in by], "good": good, "bad": bad}

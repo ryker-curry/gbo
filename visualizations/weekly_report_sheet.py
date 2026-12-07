@@ -201,7 +201,7 @@ def _hitter_body(rep):
     sd = (f'<h2>Swing decisions this week</h2><div>{c["Good swing"]} good swings · {c["Good take"]} good takes · '
           f'<span class="down">{c["Chase"]} chases</span> · <span class="down">{c["Taken strike"]} hittable strikes taken</span>'
           f'</div><div class="muted" style="font-size:9.5px;margin-top:3px">Swing at the heart of the plate, take pitches '
-          f'off it, protect the edges with two strikes. Full chart: Hitter Profile → Swing Decisions.</div>')
+          f'off it, protect the edges with two strikes. Full chart: Hitter Deep Dive → Approach.</div>')
     return table + sd + pt
 
 

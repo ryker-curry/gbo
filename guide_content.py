@@ -120,23 +120,23 @@ GUIDE = [
                  "Fewer misses ending up over the middle."],
     },
     {
-        "key": "hitter_profile", "title": "Hitter Profile", "who": "hitters", "pages": ["Hitter Profile", "My Hitter Profile"],
-        "shows": "Everything about a hitter, filtered by dates and pitch type. The View menu is grouped: Summary "
-                 "(Overview, Team Percentile Ranks, Trends), Approach (Discipline & Decisions, Counts & Situations), "
-                 "Matchups (How Pitchers Attack Me, Results by Pitch Type, Results by Pitch Shape) and Contact "
-                 "(Batted Ball, Hot Zones, Contact Quality by Zone, Spray Chart).",
+        "key": "hitter_profile", "title": "Hitter Deep Dive", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
+        "shows": "Everything about a hitter in five tabs: Summary, Approach, Matchups, Contact and Trends, filtered by "
+                 "dates, pitch type seen and opponent. Research holds the full-length views (Overview with the D2 plus "
+                 "stats, Counts & Situations, Results by Pitch Shape, Contact Quality by Zone and more).",
         "use": [
-            "Overview: your slash line (AVG/OBP/SLG/OPS), QAB %, plus stats vs D2.",
-            "Results by Pitch Type: how you do vs fastballs, breaking balls and offspeed -- where the damage and "
-            "the misses come from.",
-            "First Pitch & Two Strikes: are you ready to hit early, and do you battle with two strikes?",
-            "Team Percentile Ranks: where you rank on our roster in each key stat.",
+            "Summary: the coach summary (staff only) -- key numbers vs D2, what's working, what to work on -- then the "
+            "slash line and where you rank on our roster.",
+            "Approach: swing decisions (swing at strikes, take balls), chase and whiff, and the same choices valued in runs.",
+            "Matchups: how you do vs fastballs, breaking balls and offspeed, how pitchers attack you, and damage by count.",
+            "Contact: batted-ball profile, where every ball in play went, and your hot zones.",
+            "A rate on only a few chances shows as a dash. The D2 plus stats show from 50 PA.",
         ],
         "good": ["OPS+ and wOBA+ over 100.", "QAB % at or above 54% (our goal).",
                  "Chase % going down and swing decision % going up over time."],
     },
     {
-        "key": "hot_zones", "title": "Hot Zones", "who": "hitters", "pages": ["Hitter Profile", "My Hitter Profile"],
+        "key": "hot_zones", "title": "Hot Zones", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
         "shows": "Where you do damage when you put the ball in play: AVG or SLG on balls in play for each part of "
                  "the zone, for all pitchers, vs RHP and vs LHP.",
         "use": [
@@ -149,7 +149,7 @@ GUIDE = [
         "good": ["A clear hot zone you can sit on, and few hits coming on pitches off the plate."],
     },
     {
-        "key": "swing_decisions", "title": "Swing Decisions", "who": "hitters", "pages": ["Hitter Profile", "My Hitter Profile"],
+        "key": "swing_decisions", "title": "Swing Decisions", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
         "shows": "Every located pitch graded on the decision, not the result.",
         "use": [
             "Heart of the plate: swing = Good swing, take = Taken strike (a hittable pitch you let go).",
@@ -163,7 +163,7 @@ GUIDE = [
                  "Few taken strikes in the heart early in the count."],
     },
     {
-        "key": "attack", "title": "How Pitchers Attack Me", "who": "hitters", "pages": ["Hitter Profile", "My Hitter Profile"],
+        "key": "attack", "title": "How Pitchers Attack Me", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
         "shows": "What pitchers throw you in every count (0-0, 1-0, 0-1 ... 3-2) and where they put it, so you can "
                  "walk up with a plan.",
         "use": [
@@ -176,7 +176,7 @@ GUIDE = [
         "good": ["Use it to sit on a pitch: if they go fastball 70% in 1-0, be ready to hit it."],
     },
     {
-        "key": "qab", "title": "Quality At-Bats (QAB %)", "who": "hitters", "pages": ["Hitter Profile", "My Hitter Profile"],
+        "key": "qab", "title": "Quality At-Bats (QAB %)", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
         "shows": "Share of your plate appearances that were quality at-bats, using Brian Cain's definition.",
         "use": [
             "An at-bat counts as quality if ANY of these happen: hard-hit ball (barreled or solid, even if it's "
@@ -187,7 +187,7 @@ GUIDE = [
         "good": ["54% or better is our team goal."],
     },
     {
-        "key": "trends", "title": "Trends", "who": "all", "pages": ["Pitcher Deep Dive", "Hitter Profile", "My Pitcher Deep Dive", "My Hitter Profile"],
+        "key": "trends", "title": "Trends", "who": "all", "pages": ["Pitcher Deep Dive", "Hitter Deep Dive", "My Pitcher Deep Dive", "My Hitter Deep Dive"],
         "shows": "Your key stats game by game (or week by week) so you can see whether you're getting better.",
         "use": [
             "Dots are single games; the thick line is a rolling average that smooths out one-game noise.",
@@ -432,8 +432,8 @@ GUIDE += [
     },
     {
         "key": "decision_runs", "title": "Decision runs & Decision Score", "who": "hitters",
-        "pages": ["Hitter Profile", "My Hitter Profile", "Hitting Leaderboard"],
-        "shows": "Hitter Profile > Discipline & Decisions. Every swing and take valued in runs for that zone and count; "
+        "pages": ["Hitter Deep Dive", "My Hitter Deep Dive", "Hitting Leaderboard"],
+        "shows": "Hitter Deep Dive > Discipline & Decisions. Every swing and take valued in runs for that zone and count; "
                  "Decision Score rolls the discipline stats into one number (100 = team average).",
         "use": ["+ = good decisions. Taking a strike down the middle at 3-1 costs more than at 0-2.",
                 "The zone x count table shows exactly where runs are gained and lost; the coaching lines say it in words.",
@@ -442,8 +442,8 @@ GUIDE += [
     },
     {
         "key": "counts_situations", "title": "Counts & Situations", "who": "hitters",
-        "pages": ["Hitter Profile", "My Hitter Profile"],
-        "shows": "Hitter Profile > Counts & Situations. RISP / two-strike / leadoff, count leverage, first pitch & two "
+        "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
+        "shows": "Hitter Deep Dive > Counts & Situations. RISP / two-strike / leadoff, count leverage, first pitch & two "
                  "strikes, run value in every count, how long at-bats go, and high-leverage spots.",
         "use": ["Starred counts (2-0, 3-1, 2-1, 1-1) are where hitters who got called up separated themselves.",
                 "Early win % = you got to a hitter's count, or put pitch 1 or 2 in play hard. Long at-bats rarely help.",
@@ -453,8 +453,8 @@ GUIDE += [
     },
     {
         "key": "pitch_shape", "title": "Results by Pitch Shape", "who": "hitters",
-        "pages": ["Hitter Profile", "My Hitter Profile"],
-        "shows": "Hitter Profile > Results by Pitch Shape. How you do against riding vs dead-zone vs sinking fastballs, "
+        "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
+        "shows": "Hitter Deep Dive > Results by Pitch Shape. How you do against riding vs dead-zone vs sinking fastballs, "
                  "gyro vs sweeping sliders, curveballs, arm slots and velo bands -- from our own pitchers in intrasquads.",
         "use": ["Find the shapes that beat you and ask for those in BP or live at-bats.",
                 "Compare to the team row -- some shapes are tough for everyone."],
@@ -475,7 +475,7 @@ GUIDE += [
     },
     {
         "key": "scoring_chances", "title": "Runs per Scoring Chance", "who": "all",
-        "pages": ["Scoring Chances", "Pitcher Deep Dive", "Hitter Profile"],
+        "pages": ["Scoring Chances", "Pitcher Deep Dive", "Hitter Deep Dive"],
         "shows": "A scoring chance is a half-inning where a runner got to 2nd or 3rd (or a run scored). R/Chance is the "
                  "runs scored in those innings divided by how many there were (from PEAR Ratings' D1 chart). Pitchers: "
                  "innings you pitched with a runner on 2nd or 3rd, and runs charged to you -- a runner you put on who "
@@ -489,8 +489,8 @@ GUIDE += [
     },
     {
         "key": "zone_whiff", "title": "In-zone whiff check", "who": "hitters",
-        "pages": ["Hitter Profile", "My Hitter Profile"],
-        "shows": "Hitter Profile > Trends. Your miss rate on strikes you swing at, over your last 30, against your normal.",
+        "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
+        "shows": "Hitter Deep Dive > Trends. Your miss rate on strikes you swing at, over your last 30, against your normal.",
         "use": ["A jump of 10+ points flags on Overview -- often timing or bat path before it shows in results.",
                 "Needs 30+ swings at strikes."],
         "good": ["The line at or under your normal."],
@@ -518,8 +518,8 @@ GUIDE += [
     },
     {
         "key": "decision_floor", "title": "Decision quality & floor", "who": "hitters",
-        "pages": ["Hitter Profile", "My Hitter Profile", "Hitting Leaderboard"],
-        "shows": "Hitter Profile > Discipline & Decisions, plus the Hitting Leaderboard's Lineup consistency chart. "
+        "pages": ["Hitter Deep Dive", "My Hitter Deep Dive", "Hitting Leaderboard"],
+        "shows": "Hitter Deep Dive > Discipline & Decisions, plus the Hitting Leaderboard's Lineup consistency chart. "
                  "Decision quality = % of your swing/take choices that were the better one for that zone and count. "
                  "Floor = how good that stays in your worst 10-plate-appearance stretches.",
         "use": ["A small gap between quality and floor means your approach holds up when you're slumping -- the "

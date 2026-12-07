@@ -40,7 +40,7 @@ spray chart as well as an infield slice chart" -- Baseball Savant's
 own two-panel Spray Chart/Infield Slice Chart, side by side, built
 from visualizations/spray_chart.py; hits-only on the spray chart,
 matching Savant's own default view -- see that module's docstring for
-the full definitions). Each gated section function checks input.hp_view() itself
+the full definitions). Each gated section function checks _view() itself
 and returns None immediately when not selected -- switching the
 dropdown is what stops the DB work for the other views, not CSS
 visibility -- same discipline pitcher_profile.py's pp_view_picker
@@ -56,7 +56,8 @@ from shiny import module, ui, render, reactive, req
 from shinywidgets import output_widget, render_plotly
 
 from database import get_session
-from models import Player, User, PitchType, StaffPlayerAssignment
+from models import Player, User, PitchType, StaffPlayerAssignment, Game, GamePitch, Season
+from sqlalchemy import func
 from game_stats import get_pitcher_hands, compute_batting_line, batting_line_for, compute_batted_ball_profile, ops_plus
 from plate_discipline import compute_hitter_discipline, compute_zone_tier_discipline
 from analytics import performance_score, profile_queries
@@ -91,6 +92,30 @@ DISCIPLINE_PERCENTILE_METRICS = [
 ]
 
 
+# Dec 2026, Ryker (Deep Dive cleanup, same as Pitcher Deep Dive): five tabs a
+# coach can read fast; every older view stays full-length under "Research".
+HP_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_matchups": "Matchups",
+           "tab_contact": "Contact", "tab_trends": "Trends"}
+HP_TAB_PARTS = {
+    "tab_summary": {"coach_summary", "overview", "ranks"},
+    "tab_approach": {"discipline", "swing_decisions"},
+    "tab_matchups": {"pitch_type", "attack", "count_damage"},
+    "tab_contact": {"batted_ball", "spray_chart", "hot_zones"},
+    "tab_trends": {"trends"},
+}
+# Shared sample-size rules (sample_rules.py): D2 plus stats hidden behind
+# "Show anyway" under PLUS_MIN_PA; any rate under MIN_RATE_CHANCES shows "—".
+from sample_rules import PLUS_MIN_PA, MIN_RATE_CHANCES, dash_note
+
+
+def _avg3(v):
+    """Baseball style: .167, not 0.167."""
+    if v is None:
+        return "—"
+    s_ = f"{float(v):.3f}"
+    return s_[1:] if s_.startswith("0.") else s_
+
+
 def _fmt(value, decimals=3):
     return format_helpers.format_num(value, decimals)
 
@@ -105,7 +130,7 @@ def _my_player(db, app_state):
 @module.ui
 def hitter_profile_ui():
     return ui.div(
-        ui_helpers.page_header("Hitter Profile", actions=ui_helpers.how_to_link("hitter_profile")),
+        ui_helpers.page_header("Hitter Deep Dive", "One hitter, five tabs. Research has the full-length views.", actions=ui_helpers.how_to_link("hitter_profile")),
         ui.output_ui("hp_player_picker"),
         ui.output_ui("hp_filters"),
         # Sept 2026, Ryker: a "View" dropdown instead of every section
@@ -115,16 +140,18 @@ def hitter_profile_ui():
         # the DOM for each output id) -- the gate inside each render.ui
         # function is what actually controls which one does anything.
         ui.output_ui("hp_view_picker"),
+        # Dec 2026: order matters only on the tabs, which stack several of these.
+        ui.output_ui("hp_coach_summary"),
         ui.output_ui("hp_overview_section"),
         ui.output_ui("hp_zone_whiff_flag"),
-        ui.output_ui("hp_shape_section"),
         ui.output_ui("hp_discipline_section"),
-        ui.output_ui("hp_batted_ball_section"),
-        ui.output_ui("hp_situational_section"),
-        ui.output_ui("hp_hot_zones_section"),
         ui.output_ui("hp_insights_section"),
-        ui.output_ui("hp_contact_section"),
+        ui.output_ui("hp_batted_ball_section"),
         ui.output_ui("hp_spray_chart_section"),
+        ui.output_ui("hp_hot_zones_section"),
+        ui.output_ui("hp_situational_section"),
+        ui.output_ui("hp_shape_section"),
+        ui.output_ui("hp_contact_section"),
         ui_helpers.page_footer(),
     )
 
@@ -132,8 +159,50 @@ def hitter_profile_ui():
 @module.server
 def hitter_profile_server(input, output, session, app_state):
     # Oct 2026: opened from Player Profile with the player/game picked (shiny_app/deep_link.py).
-    _dl = deep_link.Pending(app_state, "Hitter Profile", on_arrive=lambda p: [ui.update_select("hp_player_select", selected=str(p["pid"])) if "pid" in p else None])
+    _dl = deep_link.Pending(app_state, "Hitter Deep Dive", on_arrive=lambda p: [ui.update_select("hp_player_select", selected=str(p["pid"])) if "pid" in p else None])
 
+
+    # ---- Tabs + Research menu (Dec 2026). _view() is the one place that says
+    # which view is showing; every section reads it. ----
+    def _view():
+        req("hp_tab" in input)
+        t = input.hp_tab()
+        if t == "research":
+            req("hp_research" in input)
+            return input.hp_research()
+        return t
+
+    def _shows(part):
+        """True when the current view is `part` itself, or a tab that includes it."""
+        v = _view()
+        return v == part or part in HP_TAB_PARTS.get(v, ())
+
+    def _in_tab():
+        return "hp_tab" in input and input.hp_tab() in HP_TAB_PARTS
+
+    _RESEARCH = {
+        "Summary": {"overview": "Overview (with D2 plus stats)", "ranks": "Team Percentile Ranks"},
+        "Approach": {"discipline": "Discipline & Decisions (full)", "situational": "Counts & Situations",
+                     "count_damage": "Damage by Count"},
+        "Matchups": {"attack": "How Pitchers Attack Me (full)", "pitch_shape": "Results by Pitch Shape"},
+        "Contact": {"spray_chart": "Spray & Infield Slice (full)", "contact_zone": "Contact Quality by Zone"},
+    }
+
+    @render.ui
+    def hp_research_picker():
+        req("hp_tab" in input)
+        if input.hp_tab() != "research":
+            return None
+        with reactive.isolate():
+            cur = input.hp_research() if "hp_research" in input else None
+        flat = {k for g in _RESEARCH.values() for k in g}
+        return ui.div(
+            ui.input_select("hp_research", "Research view", choices=_RESEARCH,
+                            selected=cur if cur in flat else None, width="340px"),
+            ui.p("Full-length, research-grade views. The five tabs above are the short versions built for coaches.",
+                 class_="text-muted small", style="margin-top:-6px;"),
+            style="margin-top:12px;",
+        )
 
     def _visible_hitters(db):
         q = db.query(Player).filter(Player.is_pitcher.is_(False))
@@ -185,26 +254,81 @@ def hitter_profile_server(input, output, session, app_state):
             type_choices = {"__all__": "All Pitches"}
             for t in pitch_types:
                 type_choices[t.type_name] = t.type_name
+            # Season picker (Dec 2026, Ryker -- same as Pitcher Deep Dive):
+            # every season, newest first; opens on the newest one he batted in.
+            # His at-bats: our_player_id when we bat, or opponent_our_player_id
+            # when he's on the "other" squad in an intrasquad game.
+            batted = {
+                gid for (gid,) in db.query(GamePitch.game_id)
+                .filter(GamePitch.our_player_id == pid, GamePitch.is_our_team_batting.is_(True)).distinct()
+            } | {
+                gid for (gid,) in db.query(GamePitch.game_id)
+                .filter(GamePitch.opponent_our_player_id == pid, GamePitch.is_our_team_batting.is_(False)).distinct()
+            }
+            played = {sid for (sid,) in db.query(Game.season_id).filter(Game.game_id.in_(batted)).distinct()} if batted else set()
+            seasons = db.query(Season).all()
+            first_game = dict(db.query(Game.season_id, func.min(Game.game_date)).group_by(Game.season_id).all())
+            seasons.sort(key=lambda s_: s_.start_date or first_game.get(s_.season_id) or date.min, reverse=True)
+            season_choices = {str(s_.season_id): s_.season_name + ("" if s_.season_id in played else " (no games yet)")
+                              for s_ in seasons}
+            season_choices["__range__"] = "Custom dates (From/To)"
+            default_season = next((str(s_.season_id) for s_ in seasons if s_.season_id in played), "__range__")
         finally:
             db.close()
 
+        return ui.div(
+            ui.layout_columns(
+                ui.input_select("hp_season", "Season", choices=season_choices, selected=default_season),
+                ui.input_select("hp_pitch_type", "Pitch Type Seen", choices=type_choices),
+                ui.input_select("hp_game_scope", "Opponent", choices={"all": "All games", "intrasquad": "Intrasquad only", "external": "Other teams only"}),
+                col_widths=[4, 4, 4],
+            ),
+            ui.output_ui("hp_date_range"),
+        )
+
+    @render.ui
+    def hp_date_range():
+        """From/To, shown only when Season = Custom dates."""
+        req("hp_season" in input)
+        if input.hp_season() != "__range__":
+            return None
         return ui.layout_columns(
             ui.input_date("hp_date_from", "From", value=date.today() - timedelta(days=365)),
             ui.input_date("hp_date_to", "To", value=date.today()),
-            ui.input_select("hp_pitch_type", "Pitch Type Seen", choices=type_choices),
-            ui.input_select("hp_game_scope", "Games", choices={"all": "All Games", "intrasquad": "Intrasquad Only", "external": "External Only"}),
-            col_widths=[3, 3, 3, 3],
+            col_widths=[3, 3],
         )
 
+    def _season_dates(season_id):
+        """(first, last) date of a season: its own start/end when set, else
+        its first/last game. (None, None) if neither."""
+        db = get_session()
+        try:
+            s_ = db.query(Season).filter(Season.season_id == season_id).first()
+            g0, g1 = db.query(func.min(Game.game_date), func.max(Game.game_date)).filter(Game.season_id == season_id).one()
+            starts = [x for x in (s_.start_date if s_ else None, g0) if x]
+            ends = [x for x in (s_.end_date if s_ else None, g1) if x]
+            return (min(starts) if starts else None), (max(ends) if ends else None)
+        finally:
+            db.close()
+
     def _current_filters():
-        req("hp_date_from" in input)
-        req("hp_date_to" in input)
         req("hp_pitch_type" in input)
         req("hp_game_scope" in input)
         pitch_type = input.hp_pitch_type()
+        season = input.hp_season() if "hp_season" in input else "__range__"
+        if not season or season == "__range__":
+            req("hp_date_from" in input)
+            req("hp_date_to" in input)
+            date_from, date_to = input.hp_date_from(), input.hp_date_to()
+        else:
+            # A season sets the dates; fallback to the last year if it has
+            # neither dates nor games.
+            date_from, date_to = _season_dates(int(season))
+            if date_from is None:
+                date_from, date_to = date.today() - timedelta(days=365), date.today()
         return {
-            "date_from": input.hp_date_from(),
-            "date_to": input.hp_date_to(),
+            "date_from": date_from,
+            "date_to": date_to,
             "pitch_type": None if pitch_type == "__all__" else pitch_type,
             "game_scope": input.hp_game_scope(),
         }
@@ -227,7 +351,7 @@ def hitter_profile_server(input, output, session, app_state):
         pp_view_picker already established (Sept 2026, Ryker: "make
         hitter profile similar to pitcher to where it has tabs and you
         can choose what you want to see"). Each gated section function
-        below checks input.hp_view() itself and returns None
+        below checks _view() itself and returns None
         immediately when not selected, before doing any query --
         switching this dropdown is what stops the DB work for the
         other views, not CSS visibility."""
@@ -243,24 +367,18 @@ def hitter_profile_server(input, output, session, app_state):
             pid, pitches = _current_pitches(db)
             if pid is None or not pitches:
                 return None
+            from modules.pitcher_profile import PP_TAB_CSS
+            with reactive.isolate():
+                cur = input.hp_tab() if "hp_tab" in input else None
+            choices = dict(HP_TABS)
+            choices["research"] = "Research"
             return ui.div(
+                ui.tags.style(PP_TAB_CSS),
                 ui.hr(),
-                ui.input_select(
-                    "hp_view", "View",
-                    # Oct 2026 reorganization (Ryker approved): grouped menu;
-                    # Plate Discipline + Swing Decisions and Situational +
-                    # First Pitch & Two Strikes are now one view each
-                    # (_MERGED below), the rest keep their keys.
-                    choices={
-                        "Summary": {"overview": "Overview", "ranks": "Team Percentile Ranks", "trends": "Trends"},
-                        "Approach": {"discipline": "Discipline & Decisions", "situational": "Counts & Situations",
-                                     "count_damage": "Damage by Count"},
-                        "Matchups": {"attack": "How Pitchers Attack Me", "pitch_type": "Results by Pitch Type",
-                                     "pitch_shape": "Results by Pitch Shape"},
-                        "Contact": {"batted_ball": "Batted Ball", "hot_zones": "Hot Zones",
-                                    "contact_zone": "Contact Quality by Zone", "spray_chart": "Spray Chart"},
-                    },
-                ),
+                ui.div(ui.input_radio_buttons("hp_tab", None, choices=choices,
+                                              selected=cur if cur in choices else "tab_summary", inline=True),
+                       class_="gbo-pp-tabs"),
+                ui.output_ui("hp_research_picker"),
             )
         finally:
             db.close()
@@ -278,8 +396,8 @@ def hitter_profile_server(input, output, session, app_state):
             return None
         if app_state.role_name() != "Player" and app_state.role_name() not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "pitch_shape":
+        req("hp_tab" in input)
+        if _view() != "pitch_shape":
             return None
         db = get_session()
         try:
@@ -321,9 +439,11 @@ def hitter_profile_server(input, output, session, app_state):
                 if not r:
                     continue
                 t = (tm.get(dim) or {}).get(g)
-                rows.append({dim: g, "Pitches": r["n"], "Swing %": pc(r["swing"]), "Whiff %": pc(r["whiff"]),
-                             "CSW %": pc(r["csw"]), "Hard contact %": f"{pc(r['hard'])} ({r['bip']})",
-                             "RV/100": rv(r["rv100"]), "Team RV/100": rv(t["rv100"]) if t else "—",
+                ok = r["n"] >= MIN_RATE_CHANCES      # Dec 2026: "—" under 5 pitches
+                rows.append({dim: g, "Pitches": r["n"], "Swing %": pc(r["swing"]) if ok else "—",
+                             "Whiff %": pc(r["whiff"]) if ok else "—", "CSW %": pc(r["csw"]) if ok else "—",
+                             "Hard contact %": f"{pc(r['hard']) if (r['bip'] or 0) >= MIN_RATE_CHANCES else '—'} ({r['bip']})",
+                             "RV/100": rv(r["rv100"]) if ok else "—", "Team RV/100": rv(t["rv100"]) if t else "—",
                              "Team whiff %": pc(t["whiff"]) if t else "—"})
             blocks += [ui.p(ui.strong(dim), style="margin:12px 0 2px;"), ui_helpers.render_dict_table(rows)]
         return ui.div(*head, *blocks)
@@ -366,8 +486,8 @@ def hitter_profile_server(input, output, session, app_state):
             return None
         if app_state.role_name() != "Player" and app_state.role_name() not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "overview":
+        req("hp_tab" in input)
+        if not _shows("overview"):
             return None
         res = _zw()
         if not res["flag"]:
@@ -379,14 +499,40 @@ def hitter_profile_server(input, output, session, app_state):
         )
 
     @render.ui
+    def hp_coach_summary():
+        """Summary tab, staff only (Dec 2026, Ryker): key numbers vs D2 / team
+        plus what's working and what to work on -- same logic as the Hitter
+        Report (analytics/hitter_report.py), for this page's filters."""
+        if not app_state.is_authenticated() or app_state.role_name() not in STAFF_ROLES:
+            return None
+        req("hp_tab" in input)
+        if not _shows("coach_summary"):
+            return None
+        import pitch_insights_display as pid_html
+        from analytics import hitter_report
+        db = get_session()
+        try:
+            pid, pitches = _current_pitches(db)
+            if pid is None:
+                return None
+            player = db.query(Player).filter(Player.player_id == pid).first()
+            f = _current_filters()
+            team = profile_queries.get_team_hitting_pitches(db, f["date_from"], f["date_to"], f["pitch_type"], f["game_scope"])
+            summ = hitter_report.profile_summary(db, list(pitches or []), team)
+        finally:
+            db.close()
+        label = f"{f['date_from']:%b %d, %Y} – {f['date_to']:%b %d, %Y}"
+        return ui.HTML(pid_html.hitter_summary_html(summ, f"{player.first_name} {player.last_name}", label))
+
+    @render.ui
     def hp_overview_section():
         if not app_state.is_authenticated():
             return None
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "overview":
+        req("hp_tab" in input)
+        if not _shows("overview"):
             return None
 
         db = get_session()
@@ -422,31 +568,44 @@ def hitter_profile_server(input, output, session, app_state):
                 {"label": "RBI", "value": str(line["RBI"])},
                 {"label": "BB", "value": str(line["BB"])},
                 {"label": "K", "value": str(line["K"])},
-                {"label": "AVG", "value": _fmt(line["AVG"])},
+                {"label": "AVG", "value": _avg3(line["AVG"])},
             ]))
+            _rv = line.get("Total RV")
+            _rvpa = line.get("Avg RV/PA")
             sections.append(ui.p(
                 f"1B: {line['1B']} · 2B: {line['2B']} · 3B: {line['3B']} · HR: {line['HR']} · HBP: {line['HBP']} · "
                 f"SB: {line['SB']} · CS: {line['CS']} · "
-                f"Total RV: {line['Total RV']} · Avg RV/PA: {line['Avg RV/PA']}",
+                f"Run value: {f'{_rv:+.1f}' if _rv is not None else '—'} "
+                f"({f'{_rvpa:+.2f}' if _rvpa is not None else '—'} per PA)",
                 class_="text-muted small",
             ))
 
             sections.append(ui.p(ui.strong("Slash Line")))
             sections.append(ui_helpers.render_kpi_cards([
-                {"label": "OBP", "value": _fmt(line["OBP"])},
-                {"label": "SLG", "value": _fmt(line["SLG"])},
-                {"label": "OPS", "value": _fmt(line["OPS"])},
-                {"label": "OPS+", "value": str(player_ops_plus) if player_ops_plus is not None else "—"},
-                {"label": "ISO", "value": _fmt(line["ISO"])},
-                {"label": "wOBA*", "value": _fmt(line["wOBA"])},
+                {"label": "OBP", "value": _avg3(line["OBP"])},
+                {"label": "SLG", "value": _avg3(line["SLG"])},
+                {"label": "OPS", "value": _avg3(line["OPS"])},
+                {"label": "OPS+", "value": str(player_ops_plus) if (player_ops_plus is not None and (line["PA"] or 0) >= PLUS_MIN_PA) else "—"},
+                {"label": "ISO", "value": _avg3(line["ISO"])},
+                {"label": "wOBA*", "value": _avg3(line["wOBA"])},
             ]))
             sections.append(ui.p(
                 "*wOBA uses generic linear weights, a relative read within your own games, not MLB-exact. "
-                "OPS+ is vs the 2026 D2 average (100 = D2 average).",
+                f"OPS+ is vs the 2026 D2 average (100 = D2 average), shown from {PLUS_MIN_PA} PA.",
                 class_="text-muted small",
             ))
+            if _in_tab():
+                # Summary tab: line + slash only; the D2 plus stats are in Research > Overview.
+                return ui.div(*sections)
             sections.append(ui.p(ui.strong("Plus stats vs D2 (2026)")))
-            sections.append(ui_helpers.plus_stat_cards(plus, league_baselines.HITTING_PLUS_ORDER, league_baselines.hitting_actuals(line)))
+            plus_cards = ui_helpers.plus_stat_cards(plus, league_baselines.HITTING_PLUS_ORDER, league_baselines.hitting_actuals(line))
+            if (line["PA"] or 0) < PLUS_MIN_PA:
+                # Dec 2026, Ryker: hidden under 50 PA (pitchers: under 15 IP).
+                sections.append(ui.p(f"Only {line['PA']} PA -- these swing wildly until about {PLUS_MIN_PA} PA, so "
+                                     "they're hidden. Open to see them anyway.", class_="text-muted small"))
+                sections.append(ui.tags.details(ui.tags.summary("Show anyway"), plus_cards, class_="gbo-seq-details"))
+            else:
+                sections.append(plus_cards)
             sections.append(ui.p(league_baselines.PLUS_HELP, class_="text-muted small"))
 
             # Nov 2026 (Ryker: "get rid of the overall grades at this time ...
@@ -472,8 +631,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "discipline":
+        req("hp_tab" in input)
+        if not _shows("discipline"):
             return None
 
         db = get_session()
@@ -540,23 +699,24 @@ def hitter_profile_server(input, output, session, app_state):
                         grade = performance_score._results_score(hitter_results_line, {metric_key: results_baseline[metric_key]})
                         metric_bars.append((bar_label, grade))
 
-                sections.append(ui.hr())
-                sections.append(ui.p(ui.strong("Team Percentile (this window)")))
-                sections.append(ui.p(
-                    "Each stat's own percentile against the rest of the team over this same date range -- same "
-                    "grade/percentile scale (100 = team average), one metric at a time instead of "
-                    "blended together.",
-                    class_="text-muted small",
-                ))
-                metric_percentile_bars = ui_helpers.render_percentile_bars(metric_bars) if metric_bars else None
-                if metric_percentile_bars is not None:
-                    sections.append(metric_percentile_bars)
-                else:
-                    sections.append(ui.p("Not enough team baseline yet for individual percentiles.", class_="text-muted small"))
-
-            sections.append(ui.p(ui.strong("Zone-Tier Discipline")))
-            sections.append(ui.p("Heart = down the middle, Shadow = straddles the zone edge, Chase = tempting but outside, Waste = nowhere near.", class_="text-muted small"))
-            sections.append(ui_helpers.render_dict_table(compute_zone_tier_discipline(pitches)))
+                # Dec 2026: this z-score grade is a different method from Team
+                # Percentile Ranks (Summary tab) and used to share its name --
+                # so it's labeled for what it is and kept to Research.
+                if not _in_tab():
+                    sections.append(ui.hr())
+                    sections.append(ui.p(ui.strong("Grades vs the team (100 = team average)")))
+                    sections.append(ui.p(
+                        "A z-score grade per stat over this same date range (100 = team average). Different math from "
+                        "Team Percentile Ranks on the Summary tab, which is a straight rank -- so the two won't match.",
+                        class_="text-muted small",
+                    ))
+                    metric_percentile_bars = ui_helpers.render_percentile_bars(metric_bars) if metric_bars else None
+                    if metric_percentile_bars is not None:
+                        sections.append(metric_percentile_bars)
+                    else:
+                        sections.append(ui.p("Not enough team baseline yet for individual grades.", class_="text-muted small"))
+            # Dec 2026: the Heart/Shadow/Chase/Waste table that used to sit here
+            # repeated the one under Swing Decisions (same page) -- removed.
 
             return ui.div(*sections)
         finally:
@@ -573,8 +733,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "batted_ball":
+        req("hp_tab" in input)
+        if not _shows("batted_ball"):
             return None
 
         db = get_session()
@@ -650,11 +810,16 @@ def hitter_profile_server(input, output, session, app_state):
                  "next to the team. ★ = the counts that separated hitters who got called up from AAA (2-0, 3-1, 2-1, "
                  "1-1) -- especially on offspeed. Small samples per count: read the pitch counts.",
                  class_="text-muted small"),
+            # Dec 2026: "—" under 5 pitches (a -47.9 on 2 pitches read as real).
             ui_helpers.render_dict_table([{
-                "Count": ("★ " if r["key"] else "") + r["count"], "Pitches": r["n"], "Swing %": pc(r["swing"]),
-                "RV/100": rv(r["rv"]), "vs FB": f"{rv(r['fb_rv'])} ({r['fb_n']})",
-                "vs BB/OS": f"{rv(r['other_rv'])} ({r['other_n']})", "Team RV/100": rv(r["team_rv"]),
+                "Count": ("★ " if r["key"] else "") + r["count"], "Pitches": r["n"],
+                "Swing %": pc(r["swing"]) if r["n"] >= MIN_RATE_CHANCES else "—",
+                "RV/100": rv(r["rv"]) if r["n"] >= MIN_RATE_CHANCES else "—",
+                "vs FB": f"{rv(r['fb_rv']) if r['fb_n'] >= MIN_RATE_CHANCES else '—'} ({r['fb_n']})",
+                "vs BB/OS": f"{rv(r['other_rv']) if r['other_n'] >= MIN_RATE_CHANCES else '—'} ({r['other_n']})",
+                "Team RV/100": rv(r["team_rv"]),
             } for r in rows if r["n"] or r["key"]]),
+            ui.p(dash_note("pitches"), class_="text-muted small"),
         ]
         pl = hitter_counts.pa_length(pitches)
         tl = hitter_counts.pa_length(team_flat)
@@ -718,8 +883,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "situational":
+        req("hp_tab" in input)
+        if _view() != "situational":
             return None
 
         db = get_session()
@@ -773,7 +938,7 @@ def hitter_profile_server(input, output, session, app_state):
     # as hitter_game_report.py: a render_plotly output needs its own
     # registered function -- and, same as pitcher_profile.py's own
     # nested per-view outputs, each of the three functions below
-    # independently re-checks input.hp_view() itself rather than
+    # independently re-checks _view() itself rather than
     # relying only on DOM nesting/visibility.
     # -------------------------------------------------------------------
 
@@ -826,8 +991,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "hot_zones":
+        req("hp_tab" in input)
+        if not _shows("hot_zones"):
             return None
         return ui.div(
             ui.p(ui.strong("Hot Zones"), "  ", ui_helpers.how_to_link("hot_zones"), style="margin-bottom:0;"),
@@ -853,8 +1018,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_hot_zones_chart():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "hot_zones":
+        req("hp_tab" in input)
+        if not _shows("hot_zones"):
             return None
         metric = input.hp_hot_metric() if "hp_hot_metric" in input else "avg"
         db = get_session()
@@ -869,8 +1034,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_hot_zones_notes():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "hot_zones":
+        req("hp_tab" in input)
+        if not _shows("hot_zones"):
             return None
         metric = input.hp_hot_metric() if "hp_hot_metric" in input else "avg"
         db = get_session()
@@ -910,9 +1075,15 @@ def hitter_profile_server(input, output, session, app_state):
     # Oct 2026 reorganization: views folded into another view's page.
     _MERGED = {"discipline": "swing_decisions", "situational": "fp_two"}
 
-    def _insight_view():
-        v = input.hp_view()
-        return _MERGED.get(v, v)
+    # Dec 2026 tabs: a tab can show several of these, in this order.
+    _INSIGHT_ORDER = ("ranks", "swing_decisions", "pitch_type", "attack", "count_damage", "fp_two", "trends")
+
+    def _shown_insights():
+        v = _view()
+        if v in HP_TAB_PARTS:
+            return [x for x in _INSIGHT_ORDER if x in HP_TAB_PARTS[v]]
+        v = _MERGED.get(v, v)
+        return [v] if v in _INSIGHT_VIEWS else []
 
     def _insight_gate(view):
         if not app_state.is_authenticated():
@@ -920,8 +1091,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return False
-        req("hp_view" in input)
-        return _insight_view() == view
+        req("hp_tab" in input)
+        return view in _shown_insights()
 
     def _hand_pitches(db, pitches, input_id):
         choice = input[input_id]() if input_id in input else "all"
@@ -983,12 +1154,23 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_insights_section():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        view = _insight_view()
-        if view not in _INSIGHT_VIEWS:
+        req("hp_tab" in input)
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
             return None
-        if not _insight_gate(view):
+        views = _shown_insights()
+        if not views:
             return None
+        parts = []
+        for b in (_insight_block(v) for v in views):
+            if b is None:
+                continue
+            if parts:
+                parts.append(ui.hr())
+            parts.append(b)
+        return ui.div(*parts) if parts else None
+
+    def _insight_block(view):
         hand_select = lambda iid: ui.input_radio_buttons(iid, None, choices=_HAND_CHOICES, selected="all", inline=True)
         if view == "swing_decisions":
             return ui.div(
@@ -1001,7 +1183,7 @@ def hitter_profile_server(input, output, session, app_state):
                 ui.output_ui("hp_sd_summary"),
                 ui.layout_columns(output_widget("hp_sd_chart"), ui.output_ui("hp_sd_table"), col_widths=[7, 5]),
                 ui.output_ui("hp_dv_body"),
-                ui.output_ui("hp_floor_body"),
+                None if _in_tab() else ui.output_ui("hp_floor_body"),
             )
         if view == "attack":
             return ui.div(
@@ -1016,6 +1198,7 @@ def hitter_profile_server(input, output, session, app_state):
                 ui.p("% of pitches = how much of what you see comes in that count. The pitch columns are the mix "
                      "within that count.", class_="text-muted small"),
                 ui.output_ui("hp_atk_count_table"),
+                *([] if _in_tab() else [
                 ui.p(ui.strong("Pitch mix by count"), style="margin:14px 0 0;"),
                 output_widget("hp_atk_mix"),
                 ui.p(ui.strong("Where they throw it, by count"), style="margin:14px 0 2px;"),
@@ -1034,6 +1217,7 @@ def hitter_profile_server(input, output, session, app_state):
                 ui.layout_columns(output_widget("hp_atk_grid"), ui.output_ui("hp_atk_tendencies"), col_widths=[5, 7]),
                 ui.p(ui.strong("Where they throw it (all counts, by pitch)"), style="margin:14px 0 0;"),
                 output_widget("hp_atk_loc"),
+                ]),
             )
         if view == "pitch_type":
             return ui.div(
@@ -1050,7 +1234,8 @@ def hitter_profile_server(input, output, session, app_state):
                      "of the plate, not on the corners (Driveline / Hayden Lewis). Each box: how often you swing, how "
                      "often you miss, and your slugging on at-bats that ended on that pitch, with the team in gray "
                      "underneath. Color = slugging (blue .200 → red .900). Counts are grouped because our samples "
-                     "are small. Locations come from Video Review.", class_="text-muted small"),
+                     "are small. Locations come from Video Review. " + dash_note("at-bats (SLG) or pitches (swing / whiff)"),
+                     class_="text-muted small"),
                 hand_select("hp_cd_hand"),
                 ui.output_ui("hp_cd_body"),
             )
@@ -1209,8 +1394,9 @@ def hitter_profile_server(input, output, session, app_state):
                  class_="text-muted small"),
             ui_helpers.render_kpi_cards(kpis),
             *[ui.p(ui.strong(n), class_="small", style="margin:4px 0;") for n in d["notes"]],
-            ui.p("Runs gained (+) or lost (−) by zone and count, pitches in ( ):", class_="small", style="margin:10px 0 2px;"),
-            ui_helpers.render_dict_table(rows),
+            *([] if _in_tab() else [
+                ui.p("Runs gained (+) or lost (−) by zone and count, pitches in ( ):", class_="small", style="margin:10px 0 2px;"),
+                ui_helpers.render_dict_table(rows)]),
         )
 
     @render_plotly
@@ -1299,12 +1485,15 @@ def hitter_profile_server(input, output, session, app_state):
                 if r is None:
                     rows.append({"Count": c, "Seen": 0, "% of pitches": "—", **{t: "—" for t in types}, "In zone": "—"})
                     continue
+                # Dec 2026 shared rule: the mix and in-zone % need 5 seen.
+                ok = r["Seen"] >= MIN_RATE_CHANCES
                 row = {"Count": r["Count"], "Seen": r["Seen"], "% of pitches": _fmtp(r["% of pitches"])}
                 for t in types:
-                    row[t] = _fmtp(r["types"].get(t)) if r["types"].get(t) else "—"
-                row["In zone"] = _fmtp(r["In zone %"])
+                    row[t] = _fmtp(r["types"].get(t)) if (ok and r["types"].get(t)) else "—"
+                row["In zone"] = _fmtp(r["In zone %"]) if ok else "—"
                 rows.append(row)
-            return ui_helpers.render_dict_table(rows)
+            return ui.div(ui_helpers.render_dict_table(rows),
+                          ui.p(dash_note("pitches seen in that count"), class_="text-muted small"))
         finally:
             db.close()
 
@@ -1464,12 +1653,16 @@ def hitter_profile_server(input, output, session, app_state):
                 if not c["n"]:
                     tds.append('<td class="gbo-cd-cell"><span class="text-muted">—</span></td>')
                     continue
-                slg = _fmt3(c["slg"]) if c.get("ab") else "—"
+                # Dec 2026 shared rule: SLG (and its color) from 5 at-bats,
+                # swing / whiff from 5 pitches.
+                ab_ok = c.get("ab", 0) >= MIN_RATE_CHANCES
+                slg = _fmt3(c["slg"]) if ab_ok else "—"
+                rates_ok = c["n"] >= MIN_RATE_CHANCES
                 tds.append(
-                    f'<td class="gbo-cd-cell" style="background:{color(c["slg"] if c.get("ab", 0) >= 3 else None)}" '
+                    f'<td class="gbo-cd-cell" style="background:{color(c["slg"] if ab_ok else None)}" '
                     f'title="{c["n"]} pitches, {c["ab"]} at-bats ended here">'
                     f'<b>{slg}</b><span>SLG · {c["ab"]} AB</span>'
-                    f'<span>Swing {_fmtp(c["swing"])} · Whiff {_fmtp(c["whiff"])}</span>'
+                    f'<span>Swing {_fmtp(c["swing"]) if rates_ok else "—"} · Whiff {_fmtp(c["whiff"]) if rates_ok else "—"}</span>'
                     f'<span class="gbo-cd-team">Team {_fmt3(t.get("slg"))} · swing {_fmtp(t.get("swing"))}</span></td>')
             rows.append(f'<tr><th class="gbo-cd-row">{label}</th>{"".join(tds)}</tr>')
         css = ("<style>.gbo-cd{border-collapse:separate;border-spacing:4px;width:100%}.gbo-cd th{font-size:.7rem;"
@@ -1571,8 +1764,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "contact_zone":
+        req("hp_tab" in input)
+        if _view() != "contact_zone":
             return None
         db = get_session()
         try:
@@ -1604,8 +1797,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_contact_chart():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "contact_zone":
+        req("hp_tab" in input)
+        if _view() != "contact_zone":
             return None
         db = get_session()
         try:
@@ -1623,8 +1816,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_contact_by_type_table():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "contact_zone":
+        req("hp_tab" in input)
+        if _view() != "contact_zone":
             return None
         db = get_session()
         try:
@@ -1658,7 +1851,7 @@ def hitter_profile_server(input, output, session, app_state):
     # Two side-by-side charts from visualizations/spray_chart.py, same
     # Savant two-panel layout. Own top-level output/render_plotly split
     # for the same reason as Contact Quality by Zone above -- each of
-    # the three functions below independently re-checks input.hp_view()
+    # the three functions below independently re-checks _view()
     # itself rather than relying only on DOM nesting/visibility.
     # -------------------------------------------------------------------
     @render.ui
@@ -1668,8 +1861,8 @@ def hitter_profile_server(input, output, session, app_state):
         role = app_state.role_name()
         if role != "Player" and role not in STAFF_ROLES:
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "spray_chart":
+        req("hp_tab" in input)
+        if not _shows("spray_chart"):
             return None
         db = get_session()
         try:
@@ -1686,6 +1879,13 @@ def hitter_profile_server(input, output, session, app_state):
             ]
             if not located_in_play:
                 return None
+            if _in_tab():
+                return ui.div(
+                    ui.p(ui.strong("Spray chart"), style="margin-bottom:0;"),
+                    ui.p("Every ball in play where it landed -- hits are solid dots, outs are open rings. Hits-only "
+                         "and infield slice views: Research > Spray & Infield Slice.", class_="text-muted small"),
+                    output_widget("hp_all_bip_widget"),
+                )
             return ui.div(
                 ui.div(
                     ui.p(ui.strong("Spray Chart / Infield Slice Chart"), style="margin-bottom:0;"),
@@ -1718,8 +1918,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_spray_chart_widget():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "spray_chart":
+        req("hp_tab" in input)
+        if _view() != "spray_chart":
             return None
         db = get_session()
         try:
@@ -1734,8 +1934,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_all_bip_widget():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "spray_chart":
+        req("hp_tab" in input)
+        if not _shows("spray_chart"):
             return None
         db = get_session()
         try:
@@ -1750,8 +1950,8 @@ def hitter_profile_server(input, output, session, app_state):
     def hp_infield_slice_widget():
         if not app_state.is_authenticated():
             return None
-        req("hp_view" in input)
-        if input.hp_view() != "spray_chart":
+        req("hp_tab" in input)
+        if _view() != "spray_chart":
             return None
         db = get_session()
         try:

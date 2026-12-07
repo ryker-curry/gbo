@@ -36,10 +36,9 @@ HITS = ("1B", "2B", "3B", "HR")
 MIN_PITCHES = 15      # fewer pitches of a type -> faded, not graded
 MIN_CELL = 5          # fewer pitches in a damage cell -> gray
 # Dec 2026, Ryker: a rate on a handful of chances (100% hit hard on 2 balls in
-# play, 97% chase on 6 pitches) reads as a fact to a coach. Below this many
-# chances (swings / pitches off the plate / balls in play / at-bats) the rate
-# shows as "—" instead.
-MIN_RATE_N = 5
+# play, 97% chase on 6 pitches) reads as a fact to a coach -- shown as "—"
+# below the shared floor (sample_rules.py, rule 1).
+from sample_rules import MIN_RATE_CHANCES as MIN_RATE_N
 
 # (key, label, higher_is_better, "same" band). Bands are in the stat's own
 # units: percentage points, runs per 100, or batting-average points.

@@ -41,7 +41,7 @@ PITCHER_LINKS = [
     ("pl_arm", "Arm care", "Arm Care & Availability", None),
 ]
 HITTER_LINKS = [
-    ("pl_hprofile", "Hitter Profile", "Hitter Profile", "pid"),
+    ("pl_hprofile", "Hitter Deep Dive", "Hitter Deep Dive", "pid"),
     ("pl_hlast", "Last game", "Hitter Game Breakdown", "game"),
     ("pl_hreport", "Hitter Report", "Hitter Report", "game"),
     ("pl_hweek", "Weekly Report", "Weekly Reports", "pid"),

@@ -250,7 +250,7 @@ def _zone_hand_filtered(db, pitches, hand_choice):
     return [p for p in pitches if hands.get(p.game_pitch_id) == target]
 
 
-PLUS_MIN_IP = 15   # Oct 2026 coach pass: plus stats hidden below this
+from sample_rules import PLUS_MIN_IP, MIN_RATE_CHANCES, dash_note   # shared sample-size rules (Dec 2026)
 
 
 # Nov 2026: the view a player opens on (the Coach Summary is staff-only).
@@ -431,8 +431,6 @@ def _adv_split_table(rows, first_header=""):
     return ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="gbo-adv-tbl"), class_="table-responsive")
 
 
-# Dec 2026, Ryker: a rate on fewer chances than this shows "—" (Deep Dive).
-MIN_RATE_CHANCES = 5
 # What each per-pitch rate is out of (compute_pitch_type_breakdown keys).
 _ADV_RATE_BASE = {"Strike %": "Total Pitches", "CSW %": "Total Pitches", "Whiff %": "Total Swings",
                   "Putaway %": "Putaway Opportunities", "Ground Ball %": "Balls in Play", "RV/100": "Total Pitches"}
@@ -473,7 +471,8 @@ def _adv_arsenal(breakdown, type_pct):
         body.append(ui.tags.tr(ui.tags.td(ui.span(_adv_sw(t), t) if not is_total else "All pitches"), ui.tags.td(r.get("Total Pitches")),
                                ui.tags.td(usage), *cells, class_="total" if is_total else None))
     cap = ("Shading compares each pitch with the same pitch type thrown by the rest of the staff (15+ pitches each): "
-           "red = better than most, blue = worse. Runs saved is higher when better.")
+           "red = better than most, blue = worse. Runs saved is higher when better. "
+           + dash_note("chances (pitches, swings, two-strike pitches or balls in play)"))
     return ui_helpers.card(ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="gbo-adv-tbl"), class_="table-responsive"),
                            ui.p(cap, class_="text-muted small", style="margin:8px 0 0;"), title="Pitch arsenal")
 
@@ -556,7 +555,7 @@ def _adv_stats_body(db, pid, pitches, staff_pitches=None, prev_pitches=None, pre
         class_="gbo-adv")
 
 
-ARSENAL_TAB_MIN_SWINGS = 5
+ARSENAL_TAB_MIN_SWINGS = MIN_RATE_CHANCES
 
 
 def _arsenal_tab_table(bundle, game_pitches, rapsodo_pitches, player):

@@ -156,7 +156,7 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             NavPage("staff_compensation", "Staff Compensation", "diagram-3"),
             # Oct 2026, Ryker: athlete types (Muscular/Hybrid/Elastic) and pitcher types.
             NavPage("player_types", "Player Types", "people"),
-            NavPage("hitter_profile", "Hitter Profile", "graph-up-arrow"),
+            NavPage("hitter_profile", "Hitter Deep Dive", "graph-up-arrow"),
             # Oct 2026: automated weekly progress report (pitchers for now).
             NavPage("weekly_report", "Weekly Reports", "calendar-week"),
             # Sept 2026, Ryker: "create a pitching staff leaderboard with
@@ -234,7 +234,7 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             my_dev_pages.append(NavPage("exit_report", "My Exit Report", "clipboard-check"))
             my_dev_pages.append(NavPage("weekly_report", "My Weekly Report", "calendar-week"))
         else:
-            my_dev_pages.append(NavPage("hitter_profile", "My Hitter Profile", "graph-up-arrow"))
+            my_dev_pages.append(NavPage("hitter_profile", "My Hitter Deep Dive", "graph-up-arrow"))
             my_dev_pages.append(NavPage("hitter_game_report", "My Game Breakdown", "file-text"))
             my_dev_pages.append(NavPage("hitter_meeting_report", "Hitter Report", "printer"))
             my_dev_pages.append(NavPage("exit_report", "My Exit Report", "clipboard-check"))
