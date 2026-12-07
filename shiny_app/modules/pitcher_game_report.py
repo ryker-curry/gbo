@@ -21,6 +21,7 @@ in an earlier module yet.
 """
 
 from shiny import module, ui, render, reactive, req
+from sample_rules import MIN_RATE_CHANCES, dash_note
 from shinywidgets import output_widget, render_plotly
 from sqlalchemy.orm import joinedload
 import plotly.graph_objects as go
@@ -117,8 +118,8 @@ def _count_situational_children(line):
 
         ui.p(ui.strong("Against")),
         ui_helpers.render_kpi_cards([
-            {"label": "OBA", "value": _fmt(line["OBA (opponent AVG)"], 3)},
-            {"label": "wOBA*", "value": _fmt(line["wOBA"], 3)},
+            {"label": "OBA", "value": _avg3(line["OBA (opponent AVG)"])},
+            {"label": "wOBA*", "value": _avg3(line["wOBA"])},
             {"label": "AB", "value": str(line["AB"])},
         ]),
         ui.p("*wOBA uses generic linear weights, not a season/league-specific set -- a relative read within your own games, not MLB-exact.", class_="text-muted small"),
@@ -713,6 +714,66 @@ def _all_pitch_locations_figure(pitches, color_by, baseline, own_idx_map=None, b
     return fig
 
 
+# Dec 2026, Ryker (view cleanup, same as the Deep Dives): five tabs a coach
+# reads after a game; the full-length views stay under "Research".
+GR_TABS = {"tab_summary": "Summary", "tab_command": "Command", "tab_approach": "Approach",
+           "tab_atbats": "At-Bats", "tab_shape": "Shape"}
+GR_TAB_PARTS = {
+    "tab_summary": {"pitch_type_breakdown"},
+    "tab_command": {"zone_exec", "pitch_locations"},
+    "tab_approach": {"count_situational", "results"},
+    "tab_atbats": {"at_bats", "pitch_by_pitch"},
+    "tab_shape": {"pitch_shape"},
+}
+GR_RESEARCH = {"pitch_type_breakdown": "Pitch Type Breakdown (all stats)",
+               "command_execution": "Command & Execution (full)"}
+
+
+def _avg3(v):
+    """Baseball style: .200, not 0.200."""
+    if v is None:
+        return "—"
+    t = f"{float(v):.3f}"
+    return t[1:] if t.startswith("0.") else t
+
+
+def _pitch_summary_table(rows, pitches, rap_by_gp):
+    """Summary tab (Dec 2026): one row per pitch for this outing -- usage,
+    velo, Stuff+, and what it did. Rates follow sample_rules.py ("—" under
+    5 chances: swings for whiff %, balls in play for hard-hit %)."""
+    from sample_rules import rate as _rate_ok, dash_note
+    velos = {}
+    for p in pitches:
+        r = rap_by_gp.get(p.game_pitch_id)
+        if r is not None and p.pitch_type is not None and getattr(r, "velocity", None) is not None:
+            velos.setdefault(p.pitch_type.type_name, []).append(float(r.velocity))
+    out, starred = [], False
+    for r in rows:
+        if r["Pitch Type"] == "Total":
+            continue
+        v = velos.get(r["Pitch Type"])
+        stuff = r.get("Stuff+")
+        stuff_txt = "—" if stuff in (None, "") else str(stuff)
+        if stuff_txt != "—" and r.get("Stuff+ Reliable") == "No":
+            stuff_txt += "*"
+            starred = True
+        out.append({
+            "Pitch": r["Pitch Type"], "Pitches": r["Total Pitches"], "Usage": _fmt_pct(r["Pitch Usage %"]),
+            "Velo (max)": f"{sum(v) / len(v):.1f} ({max(v):.1f})" if v else "—",
+            "Stuff+": stuff_txt,
+            "Strike %": _fmt_pct(r["Strike %"]),
+            "Whiff %": _fmt_pct(_rate_ok(r["Whiff %"], r.get("Total Swings"))),
+            "CSW %": _fmt_pct(r["CSW %"]),
+            "Hard hit %": _fmt_pct(_rate_ok(r["Hard Hit %"], r.get("Balls in Play"))),
+        })
+    if not out:
+        return ui.p("No pitches for this split.", class_="text-muted small")
+    note = "Velo from Rapsodo. " + dash_note("swings (whiff %) or balls in play (hard hit %)")
+    if starred:
+        note += f" * Stuff+ on fewer than {MIN_BASELINE_PITCHES} of that pitch -- small sample."
+    return ui.div(ui_helpers.render_dict_table(out), ui.p(note, class_="text-muted small"))
+
+
 @module.ui
 def pitcher_game_report_ui():
     return ui.div(
@@ -723,7 +784,7 @@ def pitcher_game_report_ui():
         ui.output_ui("report_body"),
         # Everything below is one of the "View" dropdown's sections --
         # each of these render.ui functions gates itself on
-        # input.report_section() and returns None when not selected, so
+        # _view() and returns None when not selected, so
         # only the chosen section actually queries the DB/builds charts
         # (see report_section_picker below). All five stay statically
         # listed here (Shiny needs a placeholder in the DOM for each
@@ -731,15 +792,17 @@ def pitcher_game_report_ui():
         # rapsodo_shape_section always were -- the change is what each
         # function does internally, not whether it's wired up.
         ui.output_ui("report_section_picker"),
+        # Dec 2026: order matters only on the tabs, which stack two of these.
         ui.output_ui("pitch_type_breakdown_section"),
+        ui.output_ui("gr_zone_exec"),
+        ui.output_ui("pitch_locations_section"),
         ui.output_ui("count_situational_section"),
+        ui.output_ui("results_section"),
+        ui.output_ui("at_bat_section"),
+        ui.output_ui("pitch_by_pitch_section"),
+        ui.output_ui("rapsodo_shape_section"),
         ui.output_ui("command_execution_section"),
         ui.output_ui("command_target_section"),
-        ui.output_ui("pitch_locations_section"),
-        ui.output_ui("rapsodo_shape_section"),
-        ui.output_ui("pitch_by_pitch_section"),
-        ui.output_ui("at_bat_section"),
-        ui.output_ui("results_section"),
         ui_helpers.page_footer(),
     )
 
@@ -748,6 +811,96 @@ def pitcher_game_report_ui():
 def pitcher_game_report_server(input, output, session, app_state):
     # Oct 2026: opened from Player Profile with the player/game picked (shiny_app/deep_link.py).
     _dl = deep_link.Pending(app_state, "Pitcher Game Breakdown", on_arrive=lambda p: [ui.update_select("game_select", selected=str(p["game_id"])) if "game_id" in p else None])
+
+    # ---- Tabs + Research menu (Dec 2026). _view() is the one place that
+    # says which view is showing; every section reads it. ----
+    def _view():
+        req("gr_tab" in input)
+        t = input.gr_tab()
+        if t == "research":
+            req("gr_research" in input)
+            return input.gr_research()
+        return t
+
+    def _shows(part):
+        """True when the current view is `part` itself, or a tab that includes it."""
+        v = _view()
+        return v == part or part in GR_TAB_PARTS.get(v, ())
+
+    def _in_tab():
+        return "gr_tab" in input and input.gr_tab() in GR_TAB_PARTS
+
+    @render.ui
+    def gr_research_picker():
+        req("gr_tab" in input)
+        if input.gr_tab() != "research":
+            return None
+        with reactive.isolate():
+            cur = input.gr_research() if "gr_research" in input else None
+        return ui.div(
+            ui.input_select("gr_research", "Research view", choices=GR_RESEARCH,
+                            selected=cur if cur in GR_RESEARCH else None, width="340px"),
+            ui.p("Full-length views. The five tabs above are the short versions built for coaches.",
+                 class_="text-muted small", style="margin-top:-6px;"),
+            style="margin-top:12px;",
+        )
+
+    @render.ui
+    def gr_zone_exec():
+        """Command tab (Dec 2026, Ryker: Zone Execution % is the headline) --
+        same breakdown as the Pitcher Deep Dive's Command tab, for this outing."""
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("game_select" in input)
+        req("pitcher_select" in input)
+        req("gr_tab" in input)
+        if not _shows("zone_exec"):
+            return None
+        from analytics import zone_execution as ze
+        db = get_session()
+        try:
+            pitcher = db.query(Player).filter(Player.player_id == int(input.pitcher_select())).first()
+            pitches = get_pitching_pitches(db, int(input.pitcher_select()), game_id=int(input.game_select()))
+            rep = ze.breakdown(pitches, pitcher.throws if pitcher else None) if pitches else None
+        finally:
+            db.close()
+        head = ui.div(
+            ui.p(ui.strong("Zone Execution"), "  ", ui_helpers.how_to_link("zone_execution"), style="margin:0;"),
+            ui.p("A pitch hits its spot if it lands in the box the catcher called, or within 6 inches of it. Calls off "
+                 "the plate count anywhere off the plate on that side.", class_="text-muted small"),
+        )
+        if rep is None:
+            return ui.div(head, ui.p("No pitches with both a called spot and a charted location in this outing.",
+                                     class_="text-muted small"), ui.hr())
+        o, m = rep["overall"], rep["miss"]
+        cards = [
+            {"label": "Zone Execution %", "value": f"{o['pct']:.0f}%" if o["pct"] is not None else "—",
+             "delta": f"{o['hits']} of {o['n']} hit their spot"},
+            {"label": "Missed over the middle", "value": f"{m['over_middle']:.0f}%" if m["over_middle"] is not None else "—",
+             "delta": "of his misses -- the ones that get hit", "delta_positive": (m["over_middle"] or 0) < 20},
+            {"label": "Miss lean", "value": (m["lean"] or "No clear lean").capitalize(), "delta": f"from {m['n']} misses"},
+        ]
+
+        def _rows(items):
+            return [{"": r["label"], "Zone Exec %": f"{r['pct']:.0f}%" if (r["pct"] is not None and r["n"] >= MIN_RATE_CHANCES) else "—",
+                     "Hit": r["hits"], "Pitches": r["n"]} for r in items]
+        miss_rows = [{"Missed": k, "% of misses": f"{m[key]:.0f}%" if m[key] is not None else "—"}
+                     for k, key in (("Up", "up"), ("Down", "down"), ("Arm side", "arm"), ("Glove side", "glove"),
+                                    ("Over the middle", "over_middle"))]
+        return ui.div(
+            head,
+            ui_helpers.render_kpi_cards(cards),
+            ui.layout_columns(
+                ui_helpers.card(ui_helpers.render_dict_table(_rows(rep["by_type"])), title="By pitch"),
+                ui_helpers.card(ui_helpers.render_dict_table(_rows(rep["by_count"])), title="By count"),
+                ui_helpers.card(ui_helpers.render_dict_table(miss_rows),
+                                ui.p("A miss can be both up and arm side, so these don't add to 100%.",
+                                     class_="text-muted small"), title="When he misses"),
+                col_widths=[4, 4, 4],
+            ),
+            ui.p(dash_note("pitches"), class_="text-muted small"),
+            ui.hr(),
+        )
 
     # "Player" added Sept 2026 (Ryker: players should be able to see game
     # reports for themselves) -- self-scoped, same pattern pitcher_profile.py
@@ -994,8 +1147,6 @@ def pitcher_game_report_server(input, output, session, app_state):
             # module comment (command_target_section/_selected_pitcher_
             # view_pitches) for why. Zone Execution % isn't removed
             # anywhere else on the page, just no longer duplicated here.
-            cmd_view_pitches = command_metrics.game_pitches_command_view(pitches, pitcher.throws)
-            cmd_scorecard = command_metrics.session_command_scorecard(cmd_view_pitches)
             sections = [ui.h5(f"{pitcher.first_name} {pitcher.last_name} — {_game_label(game)}", class_="gbo-section-title")]
 
             sections.append(ui.p(ui.strong("Line")))
@@ -1008,22 +1159,31 @@ def pitcher_game_report_server(input, output, session, app_state):
                 {"label": "R", "value": str(line["Runs Allowed"])},
             ]))
             sections.append(ui.p(f"SB allowed: {line['SB Allowed']} · CS: {line['CS Allowed']}", class_="text-muted small"))
+            # Dec 2026, Ryker: Zone Execution % is the headline (matches the
+            # Deep Dive); the game line leads with strikes and spots. No D2
+            # plus stats on a single game -- one outing is never a sample.
+            line_mix = compute_pitch_type_breakdown(pitches)
+            tot = next((r for r in line_mix if r["Pitch Type"] == "Total"), {})
             sections.append(ui_helpers.render_kpi_cards([
-                {"label": "WHIP", "value": _fmt(line["WHIP"])},
-                {"label": "TBIP", "value": _fmt(line["TBIP"])},
-                {"label": "Pitches/Out", "value": _fmt(line["Pitches/Out"])},
-                {"label": "Pitches/BF", "value": _fmt(line["Pitches/BF"])},
-                {"label": "K/BB", "value": _fmt(line["K/BB"])},
+                {"label": "Strike %", "value": _fmt_pct(tot.get("Strike %"))},
+                {"label": "First-pitch strike %", "value": _fmt_pct(tot.get("FPS %"))},
+                {"label": "Zone Execution %", "value": _fmt_pct(line.get("Zone Execution %"))},
                 {"label": "K %", "value": _fmt_pct(line["K %"])},
-                {"label": "ERA", "value": _fmt(line["ERA"])},
-                {"label": "FIP", "value": _fmt(line["FIP"])},
-                {"label": "SIERA", "value": _fmt(line.get("SIERA"))},
-                {"label": "Command Execution %", "value": _cmd_fmt(cmd_scorecard["execution_pct"], "%")},
+                {"label": "Pitches/BF", "value": _fmt(line["Pitches/BF"])},
+                {"label": "WHIP", "value": _fmt(line["WHIP"])},
             ]))
-
-            sections.append(ui.p(ui.strong("Plus stats vs D2 (2026)")))
-            sections.append(ui_helpers.plus_stat_cards(league_baselines.pitching_plus(line), league_baselines.PITCHING_PLUS_ORDER, league_baselines.pitching_actuals(line)))
-            sections.append(ui.p(league_baselines.PLUS_HELP, class_="text-muted small"))
+            sections.append(ui.tags.details(
+                ui.tags.summary("More stats"),
+                ui_helpers.render_kpi_cards([
+                    {"label": "TBIP", "value": _fmt(line["TBIP"])},
+                    {"label": "Pitches/Out", "value": _fmt(line["Pitches/Out"])},
+                    {"label": "K/BB", "value": _fmt(line["K/BB"])},
+                    {"label": "ERA", "value": _fmt(line["ERA"])},
+                    {"label": "FIP", "value": _fmt(line["FIP"])},
+                    {"label": "SIERA", "value": _fmt(line.get("SIERA"))},
+                ]),
+                class_="gbo-seq-details",
+            ))
 
             # Pitch Type Breakdown / Command Precision / Attack Zones /
             # Command Target Zones / Pitch Shape (Rapsodo) used to all be
@@ -1046,8 +1206,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "count_situational":
+        req("gr_tab" in input)
+        if not _shows("count_situational"):
             return None
         db = get_session()
         try:
@@ -1065,7 +1225,7 @@ def pitcher_game_report_server(input, output, session, app_state):
         """The "View" dropdown driving which of the five sections below
         actually renders. Default (first dict entry, Python preserves
         insertion order) is Pitch Type Breakdown -- each gated section
-        function checks input.report_section() itself and returns None
+        function checks _view() itself and returns None
         immediately when not selected, before doing any query, so
         switching this dropdown is what stops the DB work for the other
         four, not CSS visibility."""
@@ -1081,21 +1241,18 @@ def pitcher_game_report_server(input, output, session, app_state):
             pitches = get_pitching_pitches(db, int(pitcher_id_raw), game_id=int(game_id_raw))
             if not pitches:
                 return None
+            from modules.pitcher_profile import PP_TAB_CSS
+            with reactive.isolate():
+                cur = input.gr_tab() if "gr_tab" in input else None
+            choices = dict(GR_TABS)
+            choices["research"] = "Research"
             return ui.div(
+                ui.tags.style(PP_TAB_CSS),
                 ui.hr(),
-                ui.input_select(
-                    "report_section", "View",
-                    choices={
-                        "pitch_type_breakdown": "Pitch Type Breakdown",
-                        "count_situational": "Count Control & Situational",
-                        "command_execution": "Command & Execution",
-                        "pitch_locations": "Pitch Locations",
-                        "pitch_shape": "Pitch Shape / Rapsodo",
-                        "pitch_by_pitch": "Pitch-by-Pitch",
-                        "at_bats": "At-Bat by At-Bat",
-                        "results": "Results",
-                    },
-                ),
+                ui.div(ui.input_radio_buttons("gr_tab", None, choices=choices,
+                                              selected=cur if cur in choices else "tab_summary", inline=True),
+                       class_="gbo-pp-tabs"),
+                ui.output_ui("gr_research_picker"),
             )
         finally:
             db.close()
@@ -1106,8 +1263,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_type_breakdown":
+        req("gr_tab" in input)
+        if not _shows("pitch_type_breakdown"):
             return None
         selected_game_id = int(input.game_select())
         selected_pitcher_id = int(input.pitcher_select())
@@ -1121,6 +1278,21 @@ def pitcher_game_report_server(input, output, session, app_state):
             vs_lhh = [p for p in pitches if hands.get(p.game_pitch_id) == "L"]
             rap_by_gp = profile_queries.rapsodo_by_game_pitch_id(db, [p.game_pitch_id for p in pitches])
             stuff_baselines = profile_queries.team_stuff_plus_baselines(db)
+            if _in_tab():
+                # Summary tab: one row per pitch. Full ~60-column breakdown:
+                # Research > Pitch Type Breakdown (all stats).
+                def _tbl(ps):
+                    return _pitch_summary_table(_pitch_type_breakdown_with_stuff(ps, rap_by_gp, stuff_baselines), ps, rap_by_gp)
+                return ui.div(
+                    ui.p(ui.strong("By pitch"), style="margin-bottom:2px;"),
+                    ui.p("Stuff+ = how nasty the pitch is (velo, movement, spin); 100 = our staff's average for that "
+                         "same pitch.", class_="text-muted small"),
+                    ui.navset_tab(
+                        ui.nav_panel("All Batters", _tbl(pitches)),
+                        ui.nav_panel("vs RHH", _tbl(vs_rhh) if vs_rhh else ui.p("No pitches to a right-handed batter.", class_="text-muted small")),
+                        ui.nav_panel("vs LHH", _tbl(vs_lhh) if vs_lhh else ui.p("No pitches to a left-handed batter.", class_="text-muted small")),
+                    ),
+                )
             return ui.div(
                 ui.p(ui.strong("Pitch Type Breakdown")),
                 ui.p(
@@ -1142,8 +1314,8 @@ def pitcher_game_report_server(input, output, session, app_state):
     def command_lanes_table():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        req("report_section" in input)
-        if input.report_section() != "command_execution":
+        req("gr_tab" in input)
+        if _view() != "command_execution":
             return None
         req("gr_lanes_type" in input)
         db = get_session()
@@ -1172,8 +1344,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "command_execution":
+        req("gr_tab" in input)
+        if _view() != "command_execution":
             return None
         selected_game_id = int(input.game_select())
         selected_pitcher_id = int(input.pitcher_select())
@@ -1249,8 +1421,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "command_execution":
+        req("gr_tab" in input)
+        if _view() != "command_execution":
             return None
         selected_game_id = int(input.game_select())
         selected_pitcher_id = int(input.pitcher_select())
@@ -1344,8 +1516,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "command_execution":
+        req("gr_tab" in input)
+        if _view() != "command_execution":
             return None
         db = get_session()
         try:
@@ -1644,8 +1816,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_locations":
+        req("gr_tab" in input)
+        if not _shows("pitch_locations"):
             return None
         db = get_session()
         try:
@@ -1720,8 +1892,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_locations":
+        req("gr_tab" in input)
+        if not _shows("pitch_locations"):
             return None
         req("loc_pitch_type" in input)
         req("loc_batter_hand" in input)
@@ -1772,8 +1944,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "results":
+        req("gr_tab" in input)
+        if not _shows("results"):
             return None
         db = get_session()
         try:
@@ -1839,8 +2011,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "results":
+        req("gr_tab" in input)
+        if not _shows("results"):
             return None
         req("res_pitch_type" in input)
         db = get_session()
@@ -1948,8 +2120,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_shape":
+        req("gr_tab" in input)
+        if not _shows("pitch_shape"):
             return None
         db = get_session()
         try:
@@ -2255,8 +2427,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "at_bats":
+        req("gr_tab" in input)
+        if not _shows("at_bats"):
             return None
         db, pas = _pitcher_pas()
         try:
@@ -2284,7 +2456,7 @@ def pitcher_game_report_server(input, output, session, app_state):
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
         req("pab_select" in input)
-        if "report_section" not in input or input.report_section() != "at_bats":
+        if "gr_tab" not in input or not _shows("at_bats"):
             return None
         db, pas = _pitcher_pas()
         try:
@@ -2351,8 +2523,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_by_pitch":
+        req("gr_tab" in input)
+        if not _shows("pitch_by_pitch"):
             return None
         selected_game_id = int(input.game_select())
         selected_pitcher_id = int(input.pitcher_select())
@@ -2404,8 +2576,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         req("game_select" in input)
         req("pitcher_select" in input)
-        req("report_section" in input)
-        if input.report_section() != "pitch_by_pitch":
+        req("gr_tab" in input)
+        if not _shows("pitch_by_pitch"):
             return None
         req("selected_pitch_id" in input)
         selected_raw = input.selected_pitch_id()
