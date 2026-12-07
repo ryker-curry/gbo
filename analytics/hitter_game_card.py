@@ -126,6 +126,16 @@ def _tile_value(r, key):
     return r["hard_pct"] if key == "hard" else r[key]
 
 
+# What each tile's rate is out of -- for the shared sample rule (Dec 2026,
+# sample_rules.py): his own rate shows "—" under 5 of these.
+_CHANCES = {"zone_swing": "zone_n", "chase": "chase_n", "whiff": "swings", "hard": "hard_n", "dec": "graded"}
+
+
+def _my_tile_value(r, key):
+    from sample_rules import rate
+    return rate(_tile_value(r, key), r.get(_CHANCES.get(key, "pitches")))
+
+
 def _sub(r, key):
     if key == "zone_swing":
         return f"{r['zone_swings']} of {r['zone_n']} in the zone"
@@ -175,14 +185,16 @@ def build(pitches, team_game, team_season, table, pa_count=None, pa_of=None):
     ref = ts or tg
     tiles = []
     for key, label, hib, kind, gap in TILES:
-        you = _tile_value(me, key)
+        you = _my_tile_value(me, key)
         tiles.append({"key": key, "label": label, "kind": kind, "you": you, "sub": _sub(me, key),
                       "game": _tile_value(tg, key) if tg else None,
                       "season": _tile_value(ts, key) if ts else None,
                       "mark": _mark(you, _tile_value(ref, key) if ref else None, hib, gap)})
     areas = []
     for key, label, hint in AREAS:
-        a = me["areas"][key]
+        a = dict(me["areas"][key])
+        from sample_rules import rate
+        a["swing_pct"] = rate(a["swing_pct"], a["n"])     # "2 of 2" shows, 100% doesn't
         areas.append({"key": key, "label": label, "hint": hint, **a,
                       "share": _pct(a["swings"], sum(x["swings"] for x in me["areas"].values())),
                       "team_game": tg["areas"][key]["swing_pct"] if tg else None,

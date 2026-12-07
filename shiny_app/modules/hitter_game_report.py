@@ -38,6 +38,7 @@ from visualizations.hitter_pitch_chart import at_bat_pitch_locations_chart, swin
 from visualizations.spray_chart import all_bip_spray_chart
 from analytics import decision_value
 from analytics import hitter_game_card
+from sample_rules import MIN_RATE_CHANCES, dash_note
 from visualizations import hitter_game_card as hitter_game_card_html
 # Reusing Hitter Tracking's own zone-score math/heatmap builder and its
 # CONTACT_QUALITY_SCORE/ZONE_LABELS constants -- rather than a second,
@@ -62,7 +63,28 @@ from format_helpers import (
 )
 
 
-VIEWS = {"overview": "Overview", "approach": "Approach", "batted": "Batted Balls", "at_bats": "At-Bat by At-Bat"}
+# Dec 2026, Ryker (view cleanup): four tabs -- one hitter's game is ~6 PA, so
+# a fifth would be nearly empty. Full-length versions stay under "Research".
+HGR_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_atbats": "At-Bats", "tab_batted": "Batted Balls"}
+HGR_PARTS = {
+    "tab_summary": {"card"},
+    "tab_approach": {"decisions", "situational"},
+    "tab_atbats": {"at_bats"},
+    "tab_batted": {"spray", "bb_profile"},
+    # Research (full)
+    "approach": {"decisions", "situational", "discipline_full"},
+    "batted": {"spray", "bb_profile", "contact_zone"},
+}
+HGR_RESEARCH = {"approach": "Approach (full: discipline, count leverage, zone tiers)",
+                "batted": "Batted Balls (full: contact quality by zone)"}
+
+
+def _avg3(v):
+    """Baseball style: .167, not 0.167."""
+    if v is None:
+        return "—"
+    t = f"{float(v):.3f}"
+    return t[1:] if t.startswith("0.") else t
 
 
 def _fmt(value, decimals=3):
@@ -105,14 +127,16 @@ def hitter_game_report_ui():
         ui_helpers.page_header("Hitter Game Breakdown", actions=ui_helpers.glossary_link("hgr_glossary", "Stats Glossary")),
         ui.output_ui("game_picker"),
         ui.output_ui("batter_picker"),
-        ui.input_select("hgr_view", "View", choices=VIEWS),
+        # Dec 2026: the game line stays on top of every tab.
+        ui.output_ui("report_body"),
+        ui.output_ui("hgr_tab_bar"),
         # Oct 2026, Ryker: post-game hitter card (tiles vs team, every pitch
         # and his decision, where he swung, Heart / Edges / Chase).
         ui.output_ui("game_card"),
-        ui.output_ui("report_body"),
         # Oct 2026, Ryker: game visuals -- swing decisions map (Approach),
         # all-balls-in-play spray chart (Batted Balls).
         ui.output_ui("hgr_visuals"),
+        ui.output_ui("report_detail"),
         # Oct 2026, Ryker: "go look at each individual at bat and pitch with
         # pitch type, location, as well as pitch result" -- replaces the old
         # all-at-bats chart grid.
@@ -139,7 +163,49 @@ def hitter_game_report_server(input, output, session, app_state):
     ALLOWED_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator", "Player")
 
     def _view():
-        return input.hgr_view() if "hgr_view" in input else "overview"
+        req("hgr_tab" in input)
+        t = input.hgr_tab()
+        if t == "research":
+            req("hgr_research" in input)
+            return input.hgr_research()
+        return t
+
+    def _shows(part):
+        return part in HGR_PARTS.get(_view(), ())
+
+    @render.ui
+    def hgr_tab_bar():
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("batter_select" in input)
+        from modules.pitcher_profile import PP_TAB_CSS
+        with reactive.isolate():
+            cur = input.hgr_tab() if "hgr_tab" in input else None
+        choices = dict(HGR_TABS)
+        choices["research"] = "Research"
+        return ui.div(
+            ui.tags.style(PP_TAB_CSS),
+            ui.div(ui.input_radio_buttons("hgr_tab", None, choices=choices,
+                                          selected=cur if cur in choices else "tab_summary", inline=True),
+                   class_="gbo-pp-tabs"),
+            ui.output_ui("hgr_research_picker"),
+            style="margin:6px 0 14px;",
+        )
+
+    @render.ui
+    def hgr_research_picker():
+        req("hgr_tab" in input)
+        if input.hgr_tab() != "research":
+            return None
+        with reactive.isolate():
+            cur = input.hgr_research() if "hgr_research" in input else None
+        return ui.div(
+            ui.input_select("hgr_research", "Research view", choices=HGR_RESEARCH,
+                            selected=cur if cur in HGR_RESEARCH else None, width="380px"),
+            ui.p("Full-length views. The four tabs above are the short versions built for coaches.",
+                 class_="text-muted small", style="margin-top:-6px;"),
+            style="margin-top:12px;",
+        )
 
     def _my_hitter(db):
         me = db.query(User).filter(User.user_id == app_state.user_id()).first()
@@ -243,7 +309,7 @@ def hitter_game_report_server(input, output, session, app_state):
     def game_card():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        if _view() != "overview":
+        if not _shows("card"):
             return None
         req("game_select" in input)
         req("batter_select" in input)
@@ -256,7 +322,9 @@ def hitter_game_report_server(input, output, session, app_state):
             batter = db.query(Player).filter(Player.player_id == pid).first()
             hand = batter.bats if batter is not None and batter.bats in ("R", "L") else None
             return ui.div(ui.p(ui.strong("Game card")), ui.HTML(hitter_game_card_html.card_html(card, hand)),
-                          ui.hr(), class_="mb-2")
+                          ui.p(dash_note("chances (pitches in the zone, swings, balls in play)") + " The counts "
+                               "under each number always show.", class_="text-muted small"),
+                          class_="mb-2")
         finally:
             db.close()
 
@@ -281,53 +349,82 @@ def hitter_game_report_server(input, output, session, app_state):
                 return ui_helpers.empty_state("No pitches for this batter in this game.")
 
             line = batting_line_for(db, selected_batter_id, pitches)
-            # Oct 2026: OPS+ (and the other "+" stats below) vs the 2026 D2 average.
-            player_ops_plus = ops_plus(line["OBP"], line["SLG"])
-            plus = league_baselines.hitting_plus(line)
             header = ui.h5(f"{batter.first_name} {batter.last_name} — {_game_label(game)}", class_="gbo-section-title")
-            # Oct 2026, Ryker: View dropdown like Pitcher Game Breakdown --
-            # each block below lands in its view's list; only the picked
-            # view is shown.
-            groups = {"overview": [], "approach": [], "batted": []}
-            sections = groups["overview"]
+            # Dec 2026, Ryker: the game line sits above the tabs. No D2 plus
+            # stats / OPS+ on a single game -- one game is never a sample.
+            _rv, _rvpa = line.get("Total RV"), line.get("Avg RV/PA")
+            return ui.div(
+                header,
+                ui_helpers.render_kpi_cards([
+                    {"label": "PA", "value": str(line["PA"])},
+                    {"label": "AB", "value": str(line["AB"])},
+                    {"label": "R", "value": str(line["R"])},
+                    {"label": "H", "value": str(line["H"])},
+                    {"label": "RBI", "value": str(line["RBI"])},
+                    {"label": "BB", "value": str(line["BB"])},
+                    {"label": "K", "value": str(line["K"])},
+                    {"label": "AVG", "value": _avg3(line["AVG"])},
+                    {"label": "OBP", "value": _avg3(line["OBP"])},
+                    {"label": "SLG", "value": _avg3(line["SLG"])},
+                ]),
+                ui.p(
+                    f"1B: {line['1B']} · 2B: {line['2B']} · 3B: {line['3B']} · HR: {line['HR']} · HBP: {line['HBP']} · "
+                    f"SB: {line['SB']} · CS: {line['CS']} · "
+                    f"Run value: {f'{_rv:+.1f}' if _rv is not None else '—'} "
+                    f"({f'{_rvpa:+.2f}' if _rvpa is not None else '—'} per PA)",
+                    class_="text-muted small",
+                ),
+            )
+        finally:
+            db.close()
 
-            sections.append(ui.p(ui.strong("Line")))
+    @render.ui
+    def report_detail():
+        """Per-tab blocks under the game line (Dec 2026): situational on
+        Approach; batted-ball profile on Batted Balls; Research > Approach
+        (full) adds the discipline tiles, count leverage and zone tiers."""
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("game_select" in input)
+        req("batter_select" in input)
+        want_sit, want_full, want_bb = _shows("situational"), _shows("discipline_full"), _shows("bb_profile")
+        if not (want_sit or want_full or want_bb):
+            return None
+        db = get_session()
+        try:
+            batter = db.query(Player).filter(Player.player_id == int(input.batter_select())).first()
+            pitches = get_batting_pitches(db, int(input.batter_select()), game_id=int(input.game_select()))
+            if not pitches or batter is None:
+                return None
+            line = batting_line_for(db, int(input.batter_select()), pitches)
+        finally:
+            db.close()
+        _fmt = lambda v, d=3: _avg3(v) if d == 3 else format_helpers.format_num(v, d)   # .167 style here
+        sections = []
+
+        def _cl_row(st, ln):
+            ok = (ln[f"{st} PA"] or 0) >= MIN_RATE_CHANCES      # shared rule: 5 PA
+            return {"Count State": st, "PA": ln[f"{st} PA"],
+                    **{k: (_avg3(ln[f"{st} {k.rstrip('*')}"]) if ok else "—") for k in ("AVG", "OBP", "SLG", "wOBA*")}}
+        if want_sit:
+            def _avg_or_dash(v, ab):
+                return _avg3(v) if (ab or 0) >= MIN_RATE_CHANCES else "—"
+            sections.append(ui.hr())
+            sections.append(ui.p(ui.strong("Situational")))
             sections.append(ui_helpers.render_kpi_cards([
-                {"label": "PA", "value": str(line["PA"])},
-                {"label": "AB", "value": str(line["AB"])},
-                {"label": "R", "value": str(line["R"])},
-                {"label": "H", "value": str(line["H"])},
-                {"label": "RBI", "value": str(line["RBI"])},
-                {"label": "BB", "value": str(line["BB"])},
-                {"label": "K", "value": str(line["K"])},
-                {"label": "AVG", "value": _fmt(line["AVG"])},
+                {"label": "RISP AVG", "value": _avg_or_dash(line["RISP AVG"], line["RISP AB"])},
+                {"label": "2-Strike AVG", "value": _avg_or_dash(line["2-Strike AVG"], line["2-Strike PA"])},
+                {"label": "Leadoff AVG", "value": _avg_or_dash(line["Leadoff AVG"], line["Leadoff PA"])},
+                {"label": "QAB %", "value": _fmt_pct(line["QAB %"]) if (line["PA"] or 0) >= MIN_RATE_CHANCES else "—"},
             ]))
             sections.append(ui.p(
-                f"1B: {line['1B']} · 2B: {line['2B']} · 3B: {line['3B']} · HR: {line['HR']} · HBP: {line['HBP']} · "
-                f"SB: {line['SB']} · CS: {line['CS']} · "
-                f"Total RV: {line['Total RV']} · Avg RV/PA: {line['Avg RV/PA']}",
+                f"RISP: {line['RISP PA']} PA ({line['RISP AB']} AB) · 2-Strike: {line['2-Strike PA']} PA · "
+                f"Leadoff: {line['Leadoff PA']} PA · QAB: {line['QAB']} of {line['PA']} PA. "
+                + dash_note("at-bats / plate appearances"),
                 class_="text-muted small",
             ))
-
-            sections.append(ui.p(ui.strong("Slash Line")))
-            sections.append(ui_helpers.render_kpi_cards([
-                {"label": "OBP", "value": _fmt(line["OBP"])},
-                {"label": "SLG", "value": _fmt(line["SLG"])},
-                {"label": "OPS", "value": _fmt(line["OPS"])},
-                {"label": "OPS+", "value": str(player_ops_plus) if player_ops_plus is not None else "—"},
-                {"label": "ISO", "value": _fmt(line["ISO"])},
-                {"label": "wOBA*", "value": _fmt(line["wOBA"])},
-            ]))
-            sections.append(ui.p(
-                "*wOBA uses generic linear weights, a relative read within your own games, not MLB-exact. "
-                "OPS+ is vs the 2026 D2 average (100 = D2 average).",
-                class_="text-muted small",
-            ))
-            sections.append(ui.p(ui.strong("Plus stats vs D2 (2026)")))
-            sections.append(ui_helpers.plus_stat_cards(plus, league_baselines.HITTING_PLUS_ORDER, league_baselines.hitting_actuals(line)))
-            sections.append(ui.p(league_baselines.PLUS_HELP, class_="text-muted small"))
-
-            sections = groups["approach"]
+        if want_full:
+            sections.append(ui.hr())
             sections.append(ui.p(ui.strong("Plate Discipline")))
             sections.append(ui_helpers.render_kpi_cards([
                 {"label": "BB %", "value": _fmt_pct(line["BB %"])},
@@ -335,30 +432,15 @@ def hitter_game_report_server(input, output, session, app_state):
                 {"label": "BB/K", "value": _fmt(line["BB/K"], 2)},
             ]))
 
-            sections = groups["overview"]
-            sections.append(ui.p(ui.strong("Situational")))
-            sections.append(ui_helpers.render_kpi_cards([
-                {"label": "RISP AVG", "value": _fmt(line["RISP AVG"])},
-                {"label": "2-Strike AVG", "value": _fmt(line["2-Strike AVG"])},
-                {"label": "Leadoff AVG", "value": _fmt(line["Leadoff AVG"])},
-                {"label": "QAB %", "value": _fmt_pct(line["QAB %"])},
-            ]))
-            sections.append(ui.p(
-                f"RISP: {line['RISP PA']} PA ({line['RISP AB']} AB) · 2-Strike: {line['2-Strike PA']} PA "
-                f"({_fmt_pct(line['2-Strike K %'])} ended in a K) · Leadoff: {line['Leadoff PA']} PA · "
-                f"QAB: {line['QAB']} of {line['PA']} PA",
-                class_="text-muted small",
-            ))
-
-            sections = groups["approach"]
             sections.append(ui.p(ui.strong("Count Leverage (Ahead / Even / Behind)")))
             sections.append(ui_helpers.render_dict_table([
-                {"Count State": "Ahead", "PA": line["Ahead PA"], "AVG": _fmt(line["Ahead AVG"]), "OBP": _fmt(line["Ahead OBP"]), "SLG": _fmt(line["Ahead SLG"]), "wOBA*": _fmt(line["Ahead wOBA"])},
-                {"Count State": "Even", "PA": line["Even PA"], "AVG": _fmt(line["Even AVG"]), "OBP": _fmt(line["Even OBP"]), "SLG": _fmt(line["Even SLG"]), "wOBA*": _fmt(line["Even wOBA"])},
-                {"Count State": "Behind", "PA": line["Behind PA"], "AVG": _fmt(line["Behind AVG"]), "OBP": _fmt(line["Behind OBP"]), "SLG": _fmt(line["Behind SLG"]), "wOBA*": _fmt(line["Behind wOBA"])},
+                _cl_row("Ahead", line),
+                _cl_row("Even", line),
+                _cl_row("Behind", line),
             ]))
             sections.append(ui.p(
-                "Split by the count when the at-bat ended -- Ahead = more balls than strikes, Behind = more strikes than balls, Even = equal.",
+                "Split by the count when the at-bat ended -- Ahead = more balls than strikes, Behind = more strikes than balls, Even = equal. "
+                + dash_note("plate appearances"),
                 class_="text-muted small",
             ))
 
@@ -389,11 +471,15 @@ def hitter_game_report_server(input, output, session, app_state):
             tier_rows = compute_zone_tier_discipline(pitches)
             sections.append(ui_helpers.render_dict_table(tier_rows))
 
-            sections = groups["batted"]
+        if want_bb:
+            sections.append(ui.hr())
             sections.append(ui.p(ui.strong("Batted-Ball Profile")))
             profile = compute_batted_ball_profile(pitches, bats=batter.bats)
-            if profile["Balls in Play"] == 0:
-                sections.append(ui.p("No balls in play yet.", class_="text-muted small"))
+            if profile["Balls in Play"] < MIN_RATE_CHANCES:
+                # Dec 2026 shared rule: the profile's percentages need 5 balls in play.
+                sections.append(ui.p(f"{profile['Balls in Play']} ball{'s' if profile['Balls in Play'] != 1 else ''} in play -- "
+                                     f"the profile percentages show from {MIN_RATE_CHANCES}. Every one is on the spray chart above.",
+                                     class_="text-muted small"))
             else:
                 sections.append(ui_helpers.render_kpi_cards([
                     {"label": "Ground Ball %", "value": _fmt_pct(profile["Ground Ball %"])},
@@ -422,9 +508,7 @@ def hitter_game_report_server(input, output, session, app_state):
                 ]))
                 sections.append(ui.p(f"Balls in Play: {profile['Balls in Play']} ({profile['Located']} with a recorded field location).", class_="text-muted small"))
 
-            return ui.div(header, *groups.get(_view(), []))
-        finally:
-            db.close()
+        return ui.div(*sections) if sections else None
 
     # -------------------------------------------------------------------
     # At-Bat by At-Bat (Oct 2026, Ryker) -- the hitting twin of Pitcher
@@ -443,7 +527,7 @@ def hitter_game_report_server(input, output, session, app_state):
     def at_bat_section():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        if _view() != "at_bats":
+        if not _shows("at_bats"):
             return None
         req("game_select" in input)
         req("batter_select" in input)
@@ -627,8 +711,8 @@ def hitter_game_report_server(input, output, session, app_state):
     def hgr_visuals():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        view = _view()
-        if view not in ("approach", "batted"):
+        want_dec, want_spray = _shows("decisions"), _shows("spray")
+        if not (want_dec or want_spray):
             return None
         req("game_select" in input)
         req("batter_select" in input)
@@ -637,7 +721,7 @@ def hitter_game_report_server(input, output, session, app_state):
             pitches = _selected_batter_pitches(db)
             if not pitches:
                 return None
-            if view == "approach":
+            if want_dec:
                 if not any(p.actual_plate_x is not None and p.actual_plate_z is not None for p in pitches):
                     return None
                 table = decision_value.team_table(db)
@@ -675,7 +759,7 @@ def hitter_game_report_server(input, output, session, app_state):
     def hgr_decision_chart():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        if _view() != "approach":
+        if not _shows("decisions"):
             return None
         db = get_session()
         try:
@@ -703,7 +787,7 @@ def hitter_game_report_server(input, output, session, app_state):
     def hgr_spray_chart():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        if _view() != "batted":
+        if not _shows("spray"):
             return None
         db = get_session()
         try:
@@ -716,7 +800,7 @@ def hitter_game_report_server(input, output, session, app_state):
     def contact_by_zone_section():
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
-        if _view() != "batted":
+        if not _shows("contact_zone"):
             return None
         req("game_select" in input)
         req("batter_select" in input)
