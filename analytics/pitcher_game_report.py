@@ -219,10 +219,10 @@ def _compute_header_stats(all_pitches, completed_pas, extras=None):
     # display normalization -- see compute_current_state in
     # game_tracking.py, which does that normalization only for display,
     # never on the stored row. Summing the raw deltas is exact.
-    total_outs = sum(
-        (pa[-1].outs_after - pa[-1].outs_before) for pa in completed_pas
-        if pa[-1].outs_after is not None and pa[-1].outs_before is not None
-    ) + x_outs
+    # Dec 2026: game_stats.outs_on_play falls back to the play result when
+    # a game was imported without outs (Fall 2025 intrasquads).
+    from game_stats import outs_on_play
+    total_outs = sum(outs_on_play(pa[-1]) for pa in completed_pas) + x_outs
     ip_whole = total_outs // 3
     ip_partial = total_outs % 3
     ip_display = f"{ip_whole}.{ip_partial}"

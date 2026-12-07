@@ -1062,6 +1062,27 @@ def siera(so, bb, gb, fb, pu, pa):
     return round(raw + SIERA_D2_SHIFT, 2)
 
 
+# Dec 2026, Ryker: some imported games (Fall 2025 intrasquads) have the play
+# result but no outs_before / outs_after, so innings came out 0.0. For those
+# rows the outs come from the result itself.
+_ONE_OUT_RESULTS = {"K", "K (Looking)", "Groundout", "Flyout", "Lineout", "Popout", "FC", "Sac Bunt", "Sac Fly"}
+_MULTI_OUT_RESULTS = {"Double Play": 2, "Triple Play": 3}
+
+
+def outs_on_play(p):
+    """Outs recorded on one PA-ending pitch: the recorded outs_after -
+    outs_before when both are on file (exact -- catches double plays and
+    the rest), else read off the result (strikeout / in-play out / FC /
+    sacrifice = 1, double play = 2). A dropped third strike, hit, walk, HBP,
+    error or "No Result" is 0."""
+    if p.outs_after is not None and p.outs_before is not None:
+        return p.outs_after - p.outs_before
+    r = p.ab_outcome
+    if r in _MULTI_OUT_RESULTS:
+        return _MULTI_OUT_RESULTS[r]
+    return 1 if r in _ONE_OUT_RESULTS else 0
+
+
 def _innings_pitched(pa_pitches, extra_outs=0):
     """Outs recorded on this pitcher's own PA-ending pitches, converted
     to the X.Y innings-pitched display convention (Y = outs past the
@@ -1081,10 +1102,7 @@ def _innings_pitched(pa_pitches, extra_outs=0):
     real fractional innings (outs/3), used for rate stats (ERA, WHIP,
     K/9) where X.Y would silently be wrong (X.2 innings is NOT X + 0.2
     innings)."""
-    total_outs = sum(
-        (p.outs_after - p.outs_before) for p in pa_pitches
-        if p.outs_after is not None and p.outs_before is not None
-    ) + extra_outs
+    total_outs = sum(outs_on_play(p) for p in pa_pitches) + extra_outs   # Dec 2026: falls back to the result when outs aren't on file
     whole, partial = divmod(total_outs, 3)
     return f"{whole}.{partial}", whole + partial / 3.0
 

@@ -451,7 +451,8 @@ def outs_on(p):
         return 0
     if p.outs_before is not None and p.outs_after is not None:
         return max(0, min(3, p.outs_after) - p.outs_before)
-    return 1 if p.ab_outcome != "K - Reached on Dropped 3rd" and p.ab_outcome in K_OUTCOMES + ("Groundout", "Flyout", "Lineout", "Popout") else 0
+    from game_stats import outs_on_play      # Dec 2026: one shared result -> outs rule
+    return outs_on_play(p)
 
 
 def outs_per_xbh(pitches):

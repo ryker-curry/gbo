@@ -14,9 +14,10 @@ def _keys(role, spec=None):
     return [p.key for s in nav.build_nav_sections(role, spec, False) for p in s.pages]
 
 
-def test_admin_and_players_keep_full_sidebar():
+def test_admin_keeps_full_sidebar():
     assert nav.simple_sidebar_groups("Administrator") is None
-    assert nav.simple_sidebar_groups("Player") is None
+    # Dec 2026: players get their own sidebar (nav.PLAYER_SIDEBAR) -- see
+    # tests/test_player_landing.py.
 
 
 def test_every_other_staff_role_is_short():
