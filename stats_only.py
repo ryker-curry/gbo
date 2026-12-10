@@ -38,6 +38,7 @@ STAFF_PAGES = [
     "hitter_game_report", "hitter_meeting_report", "weekly_report",
     "advance_scouting", "opponent_pitchers", "pitch_cards", "scoring_chances", "running_game",
     "bullpen_dashboard",
+    "bp_score",   # Dec 10 2026, Ryker: BP Score open to coaches
     "research_project",
 ]
 
@@ -51,12 +52,13 @@ PLAYER_PAGES = [
     "player_bullpens", "player_video",
     "advance_scouting",
     "pitching_leaderboard", "hitting_leaderboard",
+    "bp_score",   # Dec 10 2026: My BP (his own focus, scores, swings)
 ]
 
 # Sidebar groups while stats-only is on (first page = landing page).
 STAFF_SIDEBAR = [
     ("Stats", ["analytics", "pitching_leaderboard", "hitting_leaderboard"]),
-    ("Players", ["roster", "player_profile", "pitcher_profile", "hitter_profile", "arsenal_comparison"]),
+    ("Players", ["roster", "player_profile", "pitcher_profile", "hitter_profile", "arsenal_comparison", "bp_score"]),
     ("Games", ["team_game_report", "pitcher_game_report", "pitcher_meeting_report",
                "hitter_game_report", "hitter_meeting_report", "weekly_report", "bullpen_dashboard"]),
     ("Scouting", ["advance_scouting", "opponent_pitchers", "pitch_cards", "scoring_chances", "running_game"]),
@@ -64,7 +66,7 @@ STAFF_SIDEBAR = [
 ]
 PLAYER_SIDEBAR = [
     # Dec 2026, Ryker: players land on My Profile; Scouting Reports get their own spot.
-    ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats"]),
+    ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "bp_score"]),
     ("Games", ["pitcher_game_report", "pitcher_meeting_report", "hitter_game_report",
                "hitter_meeting_report", "weekly_report", "player_bullpens", "player_video"]),
     ("Scouting", ["advance_scouting"]),
