@@ -81,7 +81,7 @@ from modules import (  # noqa: E402
     pitcher_meeting_report, weekly_report, advance_scouting, hitter_meeting_report, team_game_report,
     data_health, arm_care, how_to_read, research_project, charter_training, staff_compensation, pitch_cards,
     player_types, exit_report, recovery_board, smartpark_import, arsenal_comparison,
-    athlete_performance, throwing_workload, vald_import,
+    athlete_performance, throwing_workload, vald_import, bp_score,
 )
 
 # Registry of page keys (see nav.NavPage.key) that have a real Shiny
@@ -104,6 +104,7 @@ MODULE_UI = {
     "at_appointments": lambda: at_appointments.at_appointments_ui("at_appointments"),
     "rapsodo_import": lambda: rapsodo_import.rapsodo_import_ui("rapsodo_import"),
     "smartpark_import": lambda: smartpark_import.smartpark_import_ui("smartpark_import"),
+    "bp_score": lambda: bp_score.bp_score_ui("bp_score"),
     "player_development": lambda: player_development.player_development_ui("player_development"),
     "player_game_stats": lambda: player_game_stats.player_game_stats_ui("player_game_stats"),
     "player_hitting": lambda: player_hitting.player_hitting_ui("player_hitting"),
@@ -375,6 +376,7 @@ def server(input, output, session):
     at_appointments.at_appointments_server("at_appointments", app_state)
     rapsodo_import.rapsodo_import_server("rapsodo_import", app_state)
     smartpark_import.smartpark_import_server("smartpark_import", app_state)
+    bp_score.bp_score_server("bp_score", app_state)
     player_development.player_development_server("player_development", app_state)
     player_game_stats.player_game_stats_server("player_game_stats", app_state)
     player_hitting.player_hitting_server("player_hitting", app_state)
@@ -484,7 +486,7 @@ _NAV_GROUPS = [
     ("About", ["research_project"]),   # guest demo only (Oct 2026)
     ("Overview", ["dashboard", "how_to_read"]),
     ("Roster", ["roster", "player_profile", "players"]),
-    ("Development", ["assessments", "athlete_performance", "assessment_import", "vald_import", "idp", "training_routines", "player_assignments", "team_schedule"]),
+    ("Development", ["assessments", "athlete_performance", "assessment_import", "vald_import", "idp", "training_routines", "player_assignments", "team_schedule", "bp_score"]),
     # at_appointments/bullpen_scripts intentionally omitted from every group
     # below (Aug 31 2026 -- Ryker's call, kept in the codebase/MODULE_UI,
     # just out of the visible sidebar) -- see nav.py's matching comments.
@@ -498,7 +500,7 @@ _NAV_GROUPS = [
     ("Analytics", ["analytics", "pitcher_profile", "arsenal_comparison", "player_types", "staff_compensation", "hitter_profile", "pitching_leaderboard", "hitting_leaderboard", "scoring_chances", "running_game"]),
     ("Scouting", ["advance_scouting", "opponent_pitchers", "pitch_cards", "opponent_teams"]),
     ("Admin", ["user_management", "staff_assignments", "video_import"]),
-    ("Me", ["player_profile", "player_schedule", "player_development", "player_stats", "player_game_stats", "player_hitting", "player_video", "player_bullpens", "pitcher_profile", "pitcher_meeting_report", "weekly_report", "advance_scouting", "hitter_profile", "hitter_meeting_report", "exit_report", "pitching_leaderboard", "hitting_leaderboard"]),
+    ("Me", ["player_profile", "player_schedule", "player_development", "player_stats", "player_game_stats", "player_hitting", "player_video", "player_bullpens", "bp_score", "pitcher_profile", "pitcher_meeting_report", "weekly_report", "advance_scouting", "hitter_profile", "hitter_meeting_report", "exit_report", "pitching_leaderboard", "hitting_leaderboard"]),
 ]
 _NAV_LABELS = {
     "players": "Player setup", "roster": "Players", "idp": "Development plans", "rapsodo_import": "Import Rapsodo",
@@ -532,6 +534,7 @@ _ICONS = {
     "rapsodo_import": '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
     "smartpark_import": '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
     "hitter_tracking": '<path d="M4 20L18 6l2 2L6 22zM15 3l6 6"/>',
+    "bp_score": '<path d="M4 20L16 8l2 2L6 22z"/><circle cx="18" cy="5" r="2.5"/>',
     "game_tracking": '<path d="M12 3l8 8-8 10-8-10z"/><path d="M12 3v18M4 11h16"/>',
     "pitcher_game_report": '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',
     "hitter_game_report": '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',

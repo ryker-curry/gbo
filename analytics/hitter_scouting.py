@@ -31,6 +31,7 @@ from datetime import timedelta
 from analytics.advance_scouting import (their_hitting_pitches, _pas, _rapsodo_loc, _family, X_THIRD, Z_LOW, Z_HIGH,
                                         HITS, NON_AB, KS, FAMILY_WORDS)
 from strike_zone import is_in_zone
+from analytics import bat_speed
 
 FAIR_DEG = 45.0
 BACK_DEG = 100.0
@@ -295,6 +296,7 @@ def pitch_rows(pitches, bats, loc, sp_by_gp, phands=None, batter_is_psu=False):
             "ev": float(ev) if ev is not None and p.pitch_outcome in ("Foul", "In Play") else None,
             "la": float(la) if la is not None and p.pitch_outcome == "In Play" else None,
             "phand": ph if ph in ("R", "L") else None,
+            "bs": bat_speed.ball(sp, p.pitch_outcome),     # (EV, plate speed, measured) for estimated bat speed
             "hard": p.pitch_outcome == "In Play" and (
                 (ev is not None and float(ev) >= HARD_EV) or p.contact_quality in ("Barreled/Squared Up", "Solid")),
         })
@@ -431,6 +433,7 @@ def hitter_breakdown(rows, line=None, since=None, park_line=None):
         "games": len({r["game_id"] for r in rows}),
         "approach": approach_by_count(rows), "swing_maps": swing_maps(rows),
         "swing_plane": swing_plane(rows, park_line),
+        "bat_speed": bat_speed.summarize([r.get("bs") for r in rows]),
     }
 
 

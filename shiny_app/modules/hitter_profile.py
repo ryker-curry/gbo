@@ -61,6 +61,7 @@ from sqlalchemy import func
 from game_stats import get_pitcher_hands, compute_batting_line, batting_line_for, compute_batted_ball_profile, ops_plus
 from plate_discipline import compute_hitter_discipline, compute_zone_tier_discipline
 from analytics import performance_score, profile_queries
+from analytics import bat_speed
 from analytics import hitter_hot_zones, hitter_insights, league_baselines, trends
 from analytics import decision_value, hitter_counts, leverage, zone_whiff, shape_results, decision_floor
 from visualizations import zone_whiff_chart
@@ -118,6 +119,61 @@ def _avg3(v):
 
 def _fmt(value, decimals=3):
     return format_helpers.format_num(value, decimals)
+
+
+def _bat_speed_svg(pts, w=420, h=120):
+    """Season-to-date estimated bat speed after each game (inline SVG line)."""
+    if len(pts) < 2:
+        return ""
+    vals = [v for _, v in pts]
+    lo, hi = min(vals) - 2, max(vals) + 2
+    pad_l, pad_r, pad_t, pad_b = 34, 8, 8, 20
+    def X(i):
+        return pad_l + i * (w - pad_l - pad_r) / (len(pts) - 1)
+    def Y(v):
+        return pad_t + (hi - v) * (h - pad_t - pad_b) / (hi - lo)
+    path = " ".join(f"{'M' if i == 0 else 'L'}{X(i):.1f},{Y(v):.1f}" for i, (_, v) in enumerate(pts))
+    dots = "".join(f'<circle cx="{X(i):.1f}" cy="{Y(v):.1f}" r="2.5" fill="#BF1E2D"><title>{d:%m/%d}: {v:.1f} mph</title></circle>'
+                   for i, (d, v) in enumerate(pts))
+    return (f'<svg viewBox="0 0 {w} {h}" width="100%" style="max-width:{w}px;display:block" role="img" '
+            f'aria-label="Estimated bat speed over the season">'
+            f'<text x="2" y="{Y(hi - 2) + 4:.1f}" font-size="10" fill="#777">{hi - 2:.0f}</text>'
+            + (f'<text x="2" y="{Y(lo + 2) + 4:.1f}" font-size="10" fill="#777">{lo + 2:.0f}</text>'
+               if round(hi - 2) != round(lo + 2) else "") +
+            f'<path d="{path}" fill="none" stroke="#BF1E2D" stroke-width="2"/>{dots}'
+            f'<text x="{pad_l}" y="{h - 4}" font-size="10" fill="#777">{pts[0][0]:%m/%d}</text>'
+            f'<text x="{w - pad_r}" y="{h - 4}" font-size="10" fill="#777" text-anchor="end">{pts[-1][0]:%m/%d}</text></svg>')
+
+
+def _bat_speed_section(db, pitches):
+    """Staff-only Contact-tab card (Dec 10 2026, Ryker): estimated bat speed
+    from SmartPark exit velo + pitch speed. See analytics/bat_speed.py."""
+    from models import SmartParkPitch
+    ids = [p.game_pitch_id for p in pitches if p.pitch_outcome == "In Play"]
+    try:
+        sp_by = {s.game_pitch_id: s for s in db.query(SmartParkPitch).filter(SmartParkPitch.game_pitch_id.in_(ids)).all()} if ids else {}
+    except Exception:
+        db.rollback()
+        sp_by = {}
+    dated = [(p.game.game_date if p.game else None, bat_speed.ball(sp_by.get(p.game_pitch_id), p.pitch_outcome)) for p in pitches]
+    bs = bat_speed.summarize([b for _, b in dated])
+    head = ui.p(ui.strong("Estimated Bat Speed"), ui.span(" staff only", class_="text-muted small"), style="margin:14px 0 4px;")
+    if bs["est"] is None:
+        return ui.div(head, ui.p(f"Needs {bs['min_balls']}+ SmartPark balls in play with exit velo and pitch speed "
+                                 f"(has {bs['n_bip']}). SmartPark is home games only.", class_="text-muted small"))
+    cards = [{"label": "Est. Bat Speed", "value": f"{bs['est']:.1f} mph"},
+             {"label": f"Avg EV, hardest {bs['n_used']}", "value": f"{bs['top_ev']:.1f} mph"}]
+    if bs["measured"] is not None:
+        cards.append({"label": "SmartPark Measured", "value": f"{bs['measured']:.1f} mph"})
+    svg = _bat_speed_svg(bat_speed.trend(dated))
+    return ui.div(
+        head, ui_helpers.render_kpi_cards(cards),
+        ui.HTML(svg) if svg else None,
+        ui.p("Season to date after each game." if svg else None, class_="text-muted small") if svg else None,
+        ui.p(f"Worked out from exit velo and pitch speed on his hardest-hit 10% of {bs['n_bip']} SmartPark balls in play "
+             f"(bat speed = (EV - {bs['q']} x pitch speed) / {1 + bs['q']:.1f}). An estimate, not a bat sensor -- "
+             "mishits make it read low, which is why only his best contact counts.", class_="text-muted small"),
+    )
 
 
 def _my_player(db, app_state):
@@ -779,6 +835,9 @@ def hitter_profile_server(input, output, session, app_state):
                     {"label": "Hard Contact %", "value": _fmt_pct(profile["Hard Contact %"])},
                 ]))
                 sections.append(ui.p(f"Balls in Play: {profile['Balls in Play']} ({profile['Located']} with a recorded field location).", class_="text-muted small"))
+
+            if role in STAFF_ROLES:
+                sections.append(_bat_speed_section(db, pitches))
 
             return ui.div(*sections)
         finally:

@@ -23,7 +23,7 @@ from datetime import datetime, date
 
 from sqlalchemy import (
     Column, Integer, String, Text, Boolean, Date, DateTime,
-    ForeignKey, Numeric, UniqueConstraint, JSON, Float
+    ForeignKey, Numeric, UniqueConstraint, JSON, Float, Time
 )
 from sqlalchemy.orm import relationship, deferred
 
@@ -2622,6 +2622,164 @@ class SmartParkPlayerLink(Base):
     player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
+    player = relationship("Player")
+
+
+# ---------------------------------------------------------------------------
+# BP score (Dec 10 2026, Ryker): SmartPark batting-practice files + a daily
+# focus per hitter (set by a coach), scored against his own BP baseline.
+# Scoring logic: analytics/bp_score.py. Table setup:
+#   python3 -m migrations.migrate_bp_score
+# ---------------------------------------------------------------------------
+
+class BPFocus(Base):
+    """A BP focus (lookup): which metrics a day's score is built from.
+    metrics = [{"key": <analytics.bp_score.METRICS key>, "weight": 1.0}, ...].
+    Built-ins are seeded by the migration; coaches can add custom ones."""
+    __tablename__ = "bp_focuses"
+    __table_args__ = (UniqueConstraint("focus_name", name="uq_bp_focus_name"),)
+
+    focus_id = Column(Integer, primary_key=True)
+    focus_name = Column(String(80), nullable=False)
+    description = Column(Text, nullable=True)
+    metrics = Column(JSON, nullable=False)
+    is_custom = Column(Boolean, default=False, nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    display_order = Column(Integer, default=100, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BPDailyFocus(Base):
+    """One hitter's focus for one BP day (coach sets it; player can view)."""
+    __tablename__ = "bp_daily_focus"
+    __table_args__ = (UniqueConstraint("player_id", "focus_date", name="uq_bp_daily_focus_player_date"),)
+
+    daily_focus_id = Column(Integer, primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False, index=True)
+    focus_date = Column(Date, nullable=False, index=True)
+    focus_id = Column(Integer, ForeignKey("bp_focuses.focus_id"), nullable=False)
+    coach_note = Column(Text, nullable=True)
+    set_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    player = relationship("Player")
+    focus = relationship("BPFocus")
+
+
+class BPSession(Base):
+    """One uploaded SmartPark BP file (one day, any number of hitters)."""
+    __tablename__ = "bp_sessions"
+    __table_args__ = (UniqueConstraint("file_hash", name="uq_bp_session_hash"),)
+
+    bp_session_id = Column(Integer, primary_key=True)
+    session_date = Column(Date, nullable=False, index=True)
+    bp_type = Column(String(20), nullable=False, default="Coach")  # Machine / Coach / Live -- baselines compare same type only
+    # Machine setting for the day (Ryker: "whatever setting we set the Hack Attack up for")
+    machine_pitch_type_id = Column(Integer, ForeignKey("pitch_types.pitch_type_id"), nullable=True)
+    machine_hand = Column(String(1), nullable=True)  # R / L -- which pitcher the machine is set to look like
+    machine_speed = Column(Float, nullable=True)  # mph, optional
+    # Pregame BP (Ryker): link to that day's game so BP can be lined up with game results.
+    is_pregame = Column(Boolean, default=False, nullable=False)
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="SET NULL"), nullable=True, index=True)
+    first_pitch_time = Column(Time, nullable=True)  # for "minutes before first pitch"
+    # Matchup BP (Ryker): machine set to look like an opposing pitcher; scores who handled him.
+    matchup_opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True)
+    label = Column(String(150), nullable=True)
+    original_filename = Column(String(255), nullable=True)
+    file_hash = Column(String(64), nullable=False)
+    row_count = Column(Integer, default=0, nullable=False)
+    warnings = Column(Text, nullable=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    uploaded_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    swings = relationship("BPSwing", back_populates="session", cascade="all, delete-orphan")
+
+
+class BPGroup(Base):
+    """A BP group (Ryker: set at the start of the season, rarely changes). hit_order = 1 hits first."""
+    __tablename__ = "bp_groups"
+    __table_args__ = (UniqueConstraint("group_name", name="uq_bp_group_name"),)
+
+    bp_group_id = Column(Integer, primary_key=True)
+    group_name = Column(String(60), nullable=False)
+    hit_order = Column(Integer, default=1, nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BPGroupMember(Base):
+    """A hitter's current BP group (one per hitter). Each BP swing also keeps the group he
+    was in that day (BPSwing.bp_group_id), so changing groups later doesn't rewrite history."""
+    __tablename__ = "bp_group_members"
+    __table_args__ = (UniqueConstraint("player_id", name="uq_bp_group_member_player"),)
+
+    member_id = Column(Integer, primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False)
+    bp_group_id = Column(Integer, ForeignKey("bp_groups.bp_group_id", ondelete="CASCADE"), nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    player = relationship("Player")
+    group = relationship("BPGroup")
+
+
+class BPExtraSwings(Base):
+    """Swings SmartPark can't see (tee, flips, cage...) for swing workload. Coach or the player enters them."""
+    __tablename__ = "bp_extra_swings"
+
+    extra_id = Column(Integer, primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False, index=True)
+    swing_date = Column(Date, nullable=False, index=True)
+    kind = Column(String(20), nullable=False, default="Tee")  # Tee / Flips / Cage / Machine (untracked) / Other
+    swings = Column(Integer, nullable=False)
+    is_pregame = Column(Boolean, default=False, nullable=False)
+    note = Column(String(200), nullable=True)
+    entered_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BPRoundTag(Base):
+    """A situational round (Ryker: coach tags rounds after import), e.g. round 3 = runner on 3rd, less than 2 outs.
+    situation = a key of analytics.bp_situations.SITUATIONS."""
+    __tablename__ = "bp_round_tags"
+    __table_args__ = (UniqueConstraint("bp_session_id", "round_no", name="uq_bp_round_tag"),)
+
+    tag_id = Column(Integer, primary_key=True)
+    bp_session_id = Column(Integer, ForeignKey("bp_sessions.bp_session_id", ondelete="CASCADE"), nullable=False, index=True)
+    round_no = Column(Integer, nullable=False)
+    situation = Column(String(30), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BPSwing(Base):
+    """One BP pitch/swing from a SmartPark BP file, readings as imported."""
+    __tablename__ = "bp_swings"
+
+    bp_swing_id = Column(Integer, primary_key=True)
+    bp_session_id = Column(Integer, ForeignKey("bp_sessions.bp_session_id", ondelete="CASCADE"), nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=True, index=True)
+    batter_name = Column(String(150), nullable=True)
+    batter_side = Column(String(1), nullable=True)  # R / L
+    swing_no = Column(Integer, nullable=True)  # order within the hitter's day
+    round_no = Column(Integer, nullable=True)  # BP round, when the file has one
+    pitch_call = Column(String(40), nullable=True)
+    rel_speed = Column(Float, nullable=True)
+    zone_speed = Column(Float, nullable=True)
+    plate_x_ft = Column(Float, nullable=True)  # GBO convention (catcher's view, + = 1B side)
+    plate_z_ft = Column(Float, nullable=True)
+    exit_speed = Column(Float, nullable=True)
+    launch_angle = Column(Float, nullable=True)
+    direction = Column(Float, nullable=True)  # + = right field
+    distance = Column(Float, nullable=True)
+    bat_speed = Column(Float, nullable=True)  # measured (Blast via SmartPark), when present
+    attack_angle = Column(Float, nullable=True)  # Blast via SmartPark, when present
+    video_url = Column(String(500), nullable=True)  # BP camera clip, once AWRE BP clips are linked
+    swing_time = Column(DateTime, nullable=True)  # from the file's date/time, when present
+    bp_group_id = Column(Integer, ForeignKey("bp_groups.bp_group_id", ondelete="SET NULL"), nullable=True)  # his group that day
+    raw_extra = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    session = relationship("BPSession", back_populates="swings")
     player = relationship("Player")
 
 

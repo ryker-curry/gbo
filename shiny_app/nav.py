@@ -67,6 +67,8 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             NavPage("team_schedule", "Team Schedule", "calendar3"),
             NavPage("player_assignments", "Player Assignments", "check2-square"),
             NavPage("training_routines", "Training Routines", "activity"),
+            # Dec 10 2026, Ryker: daily BP focus + SmartPark BP score.
+            NavPage("bp_score", "BP Score", "bullseye"),
         ]
 
         # AT Appointments: kept in the codebase (Ryker doesn't expect it
@@ -243,6 +245,7 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             my_dev_pages.append(NavPage("weekly_report", "My Weekly Report", "calendar-week"))
         else:
             my_dev_pages.append(NavPage("hitter_profile", "My Hitter Deep Dive", "graph-up-arrow"))
+            my_dev_pages.append(NavPage("bp_score", "My BP", "bullseye"))  # Dec 10 2026: focus + scores
             my_dev_pages.append(NavPage("hitter_game_report", "My Game Breakdown", "file-text"))
             my_dev_pages.append(NavPage("hitter_meeting_report", "Hitter Report", "printer"))
             my_dev_pages.append(NavPage("exit_report", "My Exit Report", "clipboard-check"))

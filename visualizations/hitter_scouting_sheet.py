@@ -302,6 +302,22 @@ def bands_table(sp):
             f'<th>Hard</th><th>Avg LA</th></tr></thead><tbody>{body}</tbody></table>')
 
 
+def bat_speed_block(bs):
+    """Estimated bat speed (analytics/bat_speed.py): staff-only sheets."""
+    if not bs:
+        return ""
+    if bs["est"] is None:
+        body = (f'<p class="small muted">Needs {bs["min_balls"]}+ SmartPark balls in play with exit velo and pitch speed '
+                f'(has {bs["n_bip"]}).</p>')
+    else:
+        meas = f' · SmartPark measured: <b>{bs["measured"]:.1f} mph</b>' if bs.get("measured") is not None else ""
+        body = (f'<p style="margin:2px 0"><span style="font-size:20px;font-weight:700">{bs["est"]:.1f} mph</span>'
+                f' <span class="small muted">from his hardest {bs["n_used"]} of {bs["n_bip"]} balls in play '
+                f'(avg {bs["top_ev"]:.1f} mph EV){meas}</span></p>')
+    return (f'<h2 style="margin-top:10px">Estimated bat speed</h2>{body}'
+            f'<p class="muted small">Estimate from exit velo and pitch speed (q = {bs["q"]}), not a bat sensor.</p>')
+
+
 def _hitter_page2(h, kicker):
     b = h["b"]
     sp = b["swing_plane"]
@@ -320,7 +336,8 @@ def _hitter_page2(h, kicker):
    This is a read from batted balls, not bat-tracking attack angle.</p></div>
   <div><h2>By pitch height</h2>{bands_table(sp)}
    <h2 style="margin-top:10px">Approach by count <span class="muted small" style="text-transform:none;letter-spacing:0">hitter's count</span></h2>
-   {approach_table(b["approach"])}</div>
+   {approach_table(b["approach"])}
+   {bat_speed_block(b.get("bat_speed"))}</div>
  </div>
  <div class="foot">Swing maps need 3+ swings at a pitch family from that side. Hard-hit = 95+ mph exit velo (SmartPark) or charted solid / squared up.
  Ahead / behind are from the hitter's side (ahead = more balls than strikes).</div>
