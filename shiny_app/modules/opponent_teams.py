@@ -45,6 +45,8 @@ text. The pattern this settles on:
     st.data_editor, which gave each team its own blank slate).
 """
 
+import re
+
 import pandas as pd
 
 from shiny import module, ui, render, reactive, req
@@ -53,8 +55,21 @@ from database import get_session
 from models import OpponentTeam, OpponentPlayer, Game, GamePitch
 
 import ui_helpers
+from visualizations.pitcher_figure import parse_height, fmt_height
 
-ROSTER_COLUMNS = ["Name", "Jersey #", "Bats", "Throws", "Position", "Notes"]
+ROSTER_COLUMNS = ["Name", "Jersey #", "Bats", "Throws", "Position", "Height", "Notes"]
+HEIGHT_COLUMNS = ["#", "Name", "Position", "Throws", "Height"]
+HEX_RE = re.compile(r"^#?[0-9a-fA-F]{6}$")
+
+
+def _hex(text):
+    """'006747' / '#006747' -> '#006747'; '' -> None; bad -> False."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    if not HEX_RE.match(t):
+        return False
+    return "#" + t.lstrip("#").upper()
 BATS_CHOICES = ("R", "L", "S")
 THROWS_CHOICES = ("R", "L")
 BLANK_ROSTER_ROW_COUNT = 5
@@ -73,6 +88,10 @@ def opponent_teams_ui():
         ui.output_ui("roster_team_picker"),
         ui.output_ui("roster_grid_controls"),
         ui.output_data_frame("roster_grid"),
+        ui.output_ui("details_team_picker"),
+        ui.output_ui("team_colors_form"),
+        ui.output_ui("heights_controls"),
+        ui.output_data_frame("heights_grid"),
         ui.output_ui("delete_team_section"),
         ui_helpers.page_footer(),
     )
@@ -117,6 +136,7 @@ def opponent_teams_server(input, output, session, app_state):
                                 "Bats": p.bats or "—",
                                 "Throws": p.throws or "—",
                                 "Position": p.position or "—",
+                                "Height": fmt_height(p.height_in) or "—",
                                 "Notes": p.notes or "",
                             }
                             for p in t.roster
@@ -247,6 +267,8 @@ def opponent_teams_server(input, output, session, app_state):
                 errors.append(f"Row {i}: Bats \"{r.get('Bats')}\" isn't one of {', '.join(BATS_CHOICES)}.")
             if throws and throws not in THROWS_CHOICES:
                 errors.append(f"Row {i}: Throws \"{r.get('Throws')}\" isn't one of {', '.join(THROWS_CHOICES)}.")
+            if (r.get("Height") or "").strip() and parse_height(r.get("Height")) is None:
+                errors.append(f"Row {i}: Height \"{r.get('Height')}\" -- type it like 6-2 or 74.")
         if errors:
             for e in errors:
                 ui.notification_show(e, type="error", duration=12)
@@ -265,12 +287,144 @@ def opponent_teams_server(input, output, session, app_state):
                     bats=bats,
                     throws=throws,
                     position=(r.get("Position") or "").strip() or None,
+                    height_in=parse_height(r.get("Height")),
                     notes=(r.get("Notes") or "").strip() or None,
                 ))
                 added += 1
             db.commit()
             ui.notification_show(f"Added {added} player(s).", type="message", duration=8)
             _roster_rows.set(_blank_roster_rows(BLANK_ROSTER_ROW_COUNT))
+            _bump_refresh()
+        finally:
+            db.close()
+
+    # -------------------------------------------------------------------
+    # Team colors + player heights (Dec 2026, Ryker) -- these dress and size
+    # the pitcher figure on the scouting reports.
+    # -------------------------------------------------------------------
+
+    _height_ids = reactive.Value([])
+
+    @render.ui
+    def details_team_picker():
+        _refresh_tick()
+        if not _access_ok() or not app_state.can_edit_sessions():
+            return None
+        db = get_session()
+        try:
+            teams = db.query(OpponentTeam).order_by(OpponentTeam.team_name).all()
+            if not teams:
+                return None
+            return ui.div(
+                ui.hr(),
+                ui.p(ui.strong("Team colors and heights")),
+                ui.p("Used on the scouting reports: the pitcher figure wears the team's colors and is drawn "
+                     "to the pitcher's listed height.", class_="text-muted small"),
+                ui.input_select("details_team_select", "Team", choices={str(t.team_id): t.team_name for t in teams}),
+            )
+        finally:
+            db.close()
+
+    def _swatch(color, label):
+        c = color or "#eceef1"
+        return ui.span(ui.span(style=f"display:inline-block;width:14px;height:14px;border-radius:3px;"
+                                     f"border:1px solid #888;background:{c};vertical-align:middle;margin-right:5px"),
+                       label, class_="small me-3")
+
+    @render.ui
+    def team_colors_form():
+        _refresh_tick()
+        req("details_team_select" in input)
+        db = get_session()
+        try:
+            t = db.query(OpponentTeam).filter(OpponentTeam.team_id == int(input.details_team_select())).first()
+            if t is None:
+                return None
+            return ui.div(
+                ui.layout_columns(
+                    ui.input_text("team_primary_color", "Team color (cap, socks, piping)", value=t.primary_color or "",
+                                  placeholder="#006747"),
+                    ui.input_text("team_uniform_color", "Jersey color (blank = road gray)", value=t.uniform_color or "",
+                                  placeholder="#eceef1"),
+                    col_widths=(6, 6),
+                ),
+                ui.div(_swatch(t.primary_color, "Team color"), _swatch(t.uniform_color, "Jersey"), class_="mb-2"),
+                ui.input_action_button("save_team_colors_btn", "Save colors", class_="btn-primary btn-sm"),
+                class_="mb-3",
+            )
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.save_team_colors_btn)
+    def _save_team_colors():
+        req("details_team_select" in input)
+        primary, uniform = _hex(input.team_primary_color()), _hex(input.team_uniform_color())
+        if primary is False or uniform is False:
+            ui.notification_show("Colors are 6-digit hex codes, like #006747.", type="error", duration=10)
+            return
+        db = get_session()
+        try:
+            t = db.query(OpponentTeam).filter(OpponentTeam.team_id == int(input.details_team_select())).first()
+            if t is None:
+                return
+            t.primary_color, t.uniform_color = primary, uniform
+            db.commit()
+            ui.notification_show(f"Saved colors for {t.team_name}.", type="message", duration=6)
+            _bump_refresh()
+        finally:
+            db.close()
+
+    @render.ui
+    def heights_controls():
+        req("details_team_select" in input)
+        return ui.div(
+            ui.p("Heights: type them in the Height column (6-2 or 74), then save.", class_="text-muted small mb-1"),
+            ui.input_action_button("save_heights_btn", "Save heights", class_="btn-primary btn-sm mb-2"),
+        )
+
+    @render.data_frame
+    def heights_grid():
+        _refresh_tick()
+        req("details_team_select" in input)
+        db = get_session()
+        try:
+            players = (db.query(OpponentPlayer).filter(OpponentPlayer.team_id == int(input.details_team_select()))
+                       .order_by(OpponentPlayer.player_name).all())
+            _height_ids.set([p.opponent_player_id for p in players])
+            df = pd.DataFrame([{"#": p.jersey_number or "", "Name": p.player_name, "Position": p.position or "",
+                                "Throws": p.throws or "", "Height": fmt_height(p.height_in)} for p in players],
+                              columns=HEIGHT_COLUMNS, dtype="string").fillna("")
+        finally:
+            db.close()
+        return render.DataGrid(df, editable=True, width="100%")
+
+    @reactive.effect
+    @reactive.event(input.save_heights_btn)
+    def _save_heights():
+        rows = heights_grid.data_view().to_dict("records")
+        ids = _height_ids()
+        if len(rows) != len(ids):
+            ui.notification_show("The roster changed -- reload the page and try again.", type="error", duration=10)
+            return
+        bad = [r.get("Name") for r in rows if (r.get("Height") or "").strip() and parse_height(r.get("Height")) is None]
+        if bad:
+            ui.notification_show(f"Couldn't read the height for {', '.join(bad)} -- type it like 6-2 or 74.",
+                                 type="error", duration=12)
+            return
+        db = get_session()
+        try:
+            by_id = {p.opponent_player_id: p for p in
+                     db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id.in_(ids)).all()}
+            changed = 0
+            for pid, r in zip(ids, rows):
+                p = by_id.get(pid)
+                h = parse_height(r.get("Height"))
+                if p is not None and (float(p.height_in) if p.height_in is not None else None) != h:
+                    p.height_in = h
+                    changed += 1
+            db.commit()
+            ui.notification_show(f"Saved {changed} height(s).", type="message", duration=6)
             _bump_refresh()
         finally:
             db.close()

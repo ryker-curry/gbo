@@ -18,6 +18,8 @@ from sqlalchemy.orm import joinedload
 from database import get_session
 from models import OpponentTeam, OpponentPlayer, AdvanceReport, Player
 from analytics import advance_scouting as adv
+from analytics import hitter_scouting, catcher_pop
+from visualizations.hitter_scouting_sheet import render as render_hitter_breakdown, render_psu as render_psu_hitters
 from visualizations.advance_report_sheet import render_sheet, render_card, render_self_scout, render_series_check
 
 import ui_helpers
@@ -27,7 +29,7 @@ EDIT_ROLES = ("Administrator", "Head Coach", "Coach", "Data Analyst", "Video Coo
 NEW = "__new__"
 
 PRINT_JS = """
-(function(){var el=document.querySelector('.gbo-adv');if(!el){return;}
+(function(){var el=document.querySelector('.gbo-adv, .gbo-opr');if(!el){return;}
 var w=window.open('','_blank');if(!w){alert('Allow pop-ups for this site to print the report.');return;}
 w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Advance Report</title><style>@page{size:letter landscape;margin:.35in} body{margin:0;background:#fff}</style></head><body>'+el.outerHTML+'</body></html>');
 w.document.close();w.focus();setTimeout(function(){w.print();},300);})();
@@ -65,7 +67,11 @@ def advance_scouting_server(input, output, session, app_state):
     def _can_edit():
         return _role() in EDIT_ROLES
 
-    VIEWS = {"report": "Report", "card": "Dugout card", "check": "Post-series check", "self": "Self-scout"}
+    # Dec 2026, Ryker: "Hitter breakdown" -- their hitters page by page (timing from fouls,
+    # where we pitched them, chase after the pitch before, is the plan working) + their catchers' pop times.
+    # Dec 9 2026: "Our hitters" -- the same hitter breakdown on PSU hitters (January intrasquads).
+    VIEWS = {"report": "Report", "hitters": "Hitter breakdown", "card": "Dugout card", "check": "Post-series check",
+             "self": "Self-scout", "psu_hitters": "Our hitters"}
 
     def _view():
         if not _staff():
@@ -84,6 +90,17 @@ def advance_scouting_server(input, output, session, app_state):
         if not app_state.is_authenticated():
             return None
         tick()
+        if _view() == "psu_hitters":
+            db = get_session()
+            try:
+                hs_list = hitter_scouting.psu_hitters(db)
+            finally:
+                db.close()
+            if not hs_list:
+                return ui_helpers.empty_state("No charted plate appearances for our hitters yet.")
+            ch = {str(h["id"]): f'{h["name"]} ({h["pa"]} PA)' for h in hs_list}
+            ch["__all__"] = "All our hitters (two pages each)"
+            return ui.input_select("adv_psu_hitter", "Our hitter", ch)
         if _view() == "self":
             db = get_session()
             try:
@@ -308,6 +325,18 @@ def advance_scouting_server(input, output, session, app_state):
         if not (_staff() or _role() == "Player"):
             return None
         view = _view()
+        if view == "psu_hitters":
+            req("adv_psu_hitter" in input and input.adv_psu_hitter())
+            db = get_session()
+            try:
+                sel = input.adv_psu_hitter()
+                ids = [h["id"] for h in hitter_scouting.psu_hitters(db)] if sel == "__all__" else [int(sel)]
+                data = hitter_scouting.build_psu(db, ids)
+            finally:
+                db.close()
+            if not data["hitters"]:
+                return ui_helpers.empty_state("No charted pitches for him yet.")
+            return ui.div(ui.HTML(render_psu_hitters(data)), style="padding:8px 0 24px;overflow-x:auto;")
         if view == "self":
             req("adv_self_pid" in input)
             db = get_session()
@@ -328,6 +357,21 @@ def advance_scouting_server(input, output, session, app_state):
             lines = r.lines or {}
             if view == "check":
                 html = render_series_check(adv.series_check(db, r.opponent_team_id, r.series_date, lines))
+                return ui.div(ui.HTML(html), style="padding:8px 0 24px;overflow-x:auto;")
+            if view == "hitters":
+                if not _staff():
+                    return None
+                shown = adv.build_hitters(db, r.opponent_team_id, lines)
+                data = hitter_scouting.build(db, r.opponent_team_id, {h["id"]: h["line"] for h in shown}, r.series_date)
+                if not data["hitters"]:
+                    return ui_helpers.empty_state("No pitches charted against their hitters yet.")
+                try:
+                    catchers = catcher_pop.team_catchers(db, r.opponent_team_id)
+                except Exception:
+                    db.rollback()   # table not created yet -- run migrations.migrate_catcher_throws
+                    catchers = []
+                team = db.query(OpponentTeam).filter(OpponentTeam.team_id == r.opponent_team_id).first()
+                html = render_hitter_breakdown(data, catchers, team.team_name if team else "")
                 return ui.div(ui.HTML(html), style="padding:8px 0 24px;overflow-x:auto;")
             data = adv.build(db, r.opponent_team_id, r.roles or {}, lines)
             # Their-hitter pages are for our pitchers/staff; hitters reading a

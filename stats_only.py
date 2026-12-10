@@ -36,7 +36,7 @@ STAFF_PAGES = [
     "pitcher_profile", "hitter_profile", "arsenal_comparison",
     "team_game_report", "pitcher_game_report", "pitcher_meeting_report",
     "hitter_game_report", "hitter_meeting_report", "weekly_report",
-    "advance_scouting", "pitch_cards", "scoring_chances", "running_game",
+    "advance_scouting", "opponent_pitchers", "pitch_cards", "scoring_chances", "running_game",
     "bullpen_dashboard",
     "research_project",
 ]
@@ -59,19 +59,21 @@ STAFF_SIDEBAR = [
     ("Players", ["roster", "player_profile", "pitcher_profile", "hitter_profile", "arsenal_comparison"]),
     ("Games", ["team_game_report", "pitcher_game_report", "pitcher_meeting_report",
                "hitter_game_report", "hitter_meeting_report", "weekly_report", "bullpen_dashboard"]),
-    ("Scouting", ["advance_scouting", "pitch_cards", "scoring_chances", "running_game"]),
+    ("Scouting", ["advance_scouting", "opponent_pitchers", "pitch_cards", "scoring_chances", "running_game"]),
     ("Help", ["research_project", "how_to_read"]),
 ]
 PLAYER_SIDEBAR = [
-    ("My Stats", ["player_game_stats", "pitcher_profile", "hitter_profile", "player_profile"]),
+    # Dec 2026, Ryker: players land on My Profile; Scouting Reports get their own spot.
+    ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats"]),
     ("Games", ["pitcher_game_report", "pitcher_meeting_report", "hitter_game_report",
                "hitter_meeting_report", "weekly_report", "player_bullpens", "player_video"]),
-    ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard", "advance_scouting"]),
+    ("Scouting", ["advance_scouting"]),
+    ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard"]),
     ("Help", ["how_to_read"]),
 ]
 
 # Player Profile tabs that stay (nav_panel titles in modules/player_profile.py).
-PROFILE_TABS = ["Overview", "Pitching", "Hitting", "Video", "College Career", "Career Development"]
+PROFILE_TABS = ["Overview", "Pitching", "Hitting", "Development", "Career"]   # Dec 2026 tab names; Development = video only here
 
 
 def enabled():

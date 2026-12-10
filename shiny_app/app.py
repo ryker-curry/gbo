@@ -74,7 +74,7 @@ from modules import (  # noqa: E402
     player_development, player_game_stats, player_hitting, player_video, player_bullpens,
     analytics, pitcher_game_report, hitter_game_report, bullpen_dashboard,
     pitcher_profile, hitter_profile, pitching_leaderboard, hitting_leaderboard, scoring_chances,
-    running_game, video_timing_review,
+    running_game, video_timing_review, opponent_pitchers,
     user_management, staff_assignments, hitter_tracking,
     opponent_teams, bullpen_scripts, training_routines, idp, bullpen_tracking,
     game_tracking, command_tracker, roster, player_profile,
@@ -128,6 +128,7 @@ MODULE_UI = {
     "pitching_leaderboard": lambda: pitching_leaderboard.pitching_leaderboard_ui("pitching_leaderboard"),
     "scoring_chances": lambda: scoring_chances.scoring_chances_ui("scoring_chances"),
     "running_game": lambda: running_game.running_game_ui("running_game"),
+    "opponent_pitchers": lambda: opponent_pitchers.opponent_pitchers_ui("opponent_pitchers"),
     "video_timing_review": lambda: video_timing_review.video_timing_review_ui("video_timing_review"),
     "arsenal_comparison": lambda: arsenal_comparison.arsenal_comparison_ui("arsenal_comparison"),
     "athlete_performance": lambda: athlete_performance.athlete_performance_ui("athlete_performance"),
@@ -400,6 +401,7 @@ def server(input, output, session):
     pitching_leaderboard.pitching_leaderboard_server("pitching_leaderboard", app_state)
     scoring_chances.scoring_chances_server("scoring_chances", app_state)
     running_game.running_game_server("running_game", app_state)
+    opponent_pitchers.opponent_pitchers_server("opponent_pitchers", app_state)
     video_timing_review.video_timing_review_server("video_timing_review", app_state)
     arsenal_comparison.arsenal_comparison_server("arsenal_comparison", app_state)
     athlete_performance.athlete_performance_server("athlete_performance", app_state)
@@ -494,7 +496,7 @@ _NAV_GROUPS = [
                  "hitter_meeting_report", "exit_report", "weekly_report"]),
     # Sept 2026, Ryker: profiles / stats / leaderboards live under Analytics.
     ("Analytics", ["analytics", "pitcher_profile", "arsenal_comparison", "player_types", "staff_compensation", "hitter_profile", "pitching_leaderboard", "hitting_leaderboard", "scoring_chances", "running_game"]),
-    ("Scouting", ["advance_scouting", "pitch_cards", "opponent_teams"]),
+    ("Scouting", ["advance_scouting", "opponent_pitchers", "pitch_cards", "opponent_teams"]),
     ("Admin", ["user_management", "staff_assignments", "video_import"]),
     ("Me", ["player_profile", "player_schedule", "player_development", "player_stats", "player_game_stats", "player_hitting", "player_video", "player_bullpens", "pitcher_profile", "pitcher_meeting_report", "weekly_report", "advance_scouting", "hitter_profile", "hitter_meeting_report", "exit_report", "pitching_leaderboard", "hitting_leaderboard"]),
 ]
@@ -534,6 +536,7 @@ _ICONS = {
     "pitcher_game_report": '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',
     "hitter_game_report": '<path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/>',
     "advance_scouting": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6M11 8v6"/>',
+    "opponent_pitchers": '<circle cx="12" cy="12" r="8"/><path d="M7 6c2 3 2 9 0 12M17 6c-2 3-2 9 0 12"/>',
     "weekly_report": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 17l3-3 3 2 4-4"/>',
     "pitcher_meeting_report": '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/><path d="M3 9h3M3 13h3"/>',
     "hitter_meeting_report": '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/><path d="M3 9h3M3 13h3"/>',
@@ -637,7 +640,10 @@ def _sidebar(app_state, sections):
     core = nav.simple_sidebar_groups(app_state.role_name())
     if core is not None:
         if app_state.is_guest() and "research_project" in pages_by_key:
-            core = [("About", ["research_project"])] + core
+            # Dec 2026: guest "view as Pitcher/Hitter" lands on My Profile like
+            # a real player -- the research page goes last in player views.
+            about = [("About", ["research_project"])]
+            core = core + about if app_state.role_name() == "Player" else about + core
         for gtitle, keys in core:
             items = [pages_by_key[k] for k in keys if k in pages_by_key and k not in placed]
             if items:

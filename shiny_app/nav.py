@@ -40,9 +40,15 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
     required (callers should only reach this once AppState.is_authenticated()
     is True); coach_specialty/is_pitcher_player mirror the same two
     fields the original read off current_user."""
-    sections = [NavSection("Dashboard", [NavPage("dashboard", "Dashboard", "house"),
-                                         # Oct 2026 (Part 2): plain-English guide to every page.
-                                         NavPage("how_to_read", "How to Read GBO", "book")])]
+    home_pages = [NavPage("dashboard", "Dashboard", "house"),
+                  # Oct 2026 (Part 2): plain-English guide to every page.
+                  NavPage("how_to_read", "How to Read GBO", "book")]
+    if role_name == "Player":
+        # Dec 2026, Ryker: players land on My Profile -- no player Dashboard
+        # (its header + testing live on the profile now, and the "today"
+        # list isn't used: no workouts / throwing in GBO for now).
+        home_pages = home_pages[1:]
+    sections = [NavSection("Dashboard", home_pages)]
 
     if role_name in ("Administrator", "Head Coach", "Coach", "Strength Coach", "Athletic Trainer", "Sports Scientist", "Data Analyst"):
         pd_pages = [
@@ -122,6 +128,8 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
         sections.append(NavSection("Scouting", [
             # Oct 2026: series advance reports from our own charting.
             NavPage("advance_scouting", "Advance Scouting", "binoculars"),
+            # Dec 2026, Ryker: SmartPark report on every opposing pitcher seen at our park.
+            NavPage("opponent_pitchers", "Opponent Pitchers", "person-badge"),
             # Oct 2026, Ryker: pre-game pocket cards for the pitching coach.
             NavPage("pitch_cards", "Pitch Calling Cards", "card-list"),
             NavPage("opponent_teams", "Opponent Teams", "people"),
@@ -325,6 +333,19 @@ SIMPLE_SIDEBAR = {
 }
 MORE_TOOLS = "More tools"
 
+# Dec 2026, Ryker: the player sidebar. First page = landing page, so players
+# open on My Profile. Scouting Reports get their own spot. Anything a
+# player can open that isn't listed lands in "More tools".
+PLAYER_SIDEBAR = [
+    ("Me", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "player_stats",
+            "player_development", "player_video", "player_bullpens", "player_schedule"]),
+    ("Games", ["pitcher_game_report", "hitter_game_report", "pitcher_meeting_report", "hitter_meeting_report",
+               "weekly_report", "exit_report"]),
+    ("Scouting", ["advance_scouting"]),
+    ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard"]),
+    ("Help", ["how_to_read"]),
+]
+
 
 def simple_sidebar_groups(role_name):
     """Core (group, keys) list for a role, or None = full sidebar
@@ -343,4 +364,6 @@ def simple_sidebar_groups(role_name):
             return stats_only.sidebar_groups(role_name)
     except ImportError:
         pass
+    if role_name == "Player":
+        return PLAYER_SIDEBAR
     return SIMPLE_SIDEBAR.get(role_name)

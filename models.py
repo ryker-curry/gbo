@@ -1029,6 +1029,9 @@ class OpponentTeam(Base):
 
     team_id = Column(Integer, primary_key=True)
     team_name = Column(String(150), unique=True, nullable=False)
+    # Dec 2026, Ryker: team colors for the scouting-report pitcher figure (hex, e.g. "#006747").
+    primary_color = Column(String(7), nullable=True)   # cap / socks / piping
+    uniform_color = Column(String(7), nullable=True)   # jersey + pants; blank = road gray
     created_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -1049,6 +1052,7 @@ class OpponentPlayer(Base):
     jersey_number = Column(String(10), nullable=True)
     bats = Column(String(1), nullable=True)  # 'R' / 'L' / 'S' (switch)
     throws = Column(String(1), nullable=True)  # 'R' / 'L' -- relevant if this player pitches
+    height_in = Column(Numeric(5, 2), nullable=True)  # Dec 2026: listed height, inches (sizes the report figure)
     position = Column(String(50), nullable=True)
     notes = Column(Text, nullable=True)
 
@@ -2792,6 +2796,49 @@ class VideoPitchTiming(Base):
     reviewed_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     model_version = Column(String(20), nullable=True)
+    is_beta = Column(Boolean, nullable=False, default=True)
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Catcher throws from AWRE game video (Dec 2026, Ryker: pop time on their
+# catchers -- and ours -- for scouting reports; steal attempts AND between-
+# inning throwdowns both count). Pop time = transfer (ball in mitt to
+# release) + throw (release to ball caught at the bag).
+# Table setup: python3 -m migrations.migrate_catcher_throws
+# ---------------------------------------------------------------------------
+
+class CatcherThrowTiming(Base):
+    """One catcher throw timed from AWRE video (gbo-tracker or the Game Video
+    Timer). throw_type: 'steal' (a real attempt), 'throwdown' (between
+    innings), 'pickoff' (catcher's back-pick). review_status works like
+    video_pitch_timing: auto / flagged / confirmed / rejected (left out)."""
+    __tablename__ = "catcher_throw_timing"
+
+    throw_id = Column(Integer, primary_key=True)
+    source_uid = Column(String(80), nullable=False, unique=True)   # "<awre game>-<clip or seq>" -- re-imports update
+    awre_game_id = Column(Integer, nullable=True)
+    awre_log_id = Column(BigInteger, nullable=True)
+    awre_share_url = Column(String(300), nullable=True)
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="SET NULL"), nullable=True)
+    game_date = Column(Date, nullable=False)
+    catcher_name = Column(String(120), nullable=True)
+    catcher_team = Column(String(120), nullable=True)
+    is_our_catcher = Column(Boolean, nullable=False, default=False)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=True)
+    opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True)
+    throw_type = Column(String(12), nullable=False, default="steal")
+    base = Column(Integer, nullable=True)                 # 2 or 3 (1 = back-pick at first)
+    inning_number = Column(Integer, nullable=True)
+    transfer_s = Column(Numeric(5, 3), nullable=True)
+    throw_s = Column(Numeric(5, 3), nullable=True)
+    pop_time = Column(Numeric(5, 3), nullable=True)
+    result = Column(String(10), nullable=True)            # 'out' / 'safe' / None (throwdown)
+    source = Column(String(12), nullable=False, default="tracker")   # tracker / manual
+    flag = Column(String(80), nullable=True)
+    review_status = Column(String(12), nullable=False, default="auto")
     is_beta = Column(Boolean, nullable=False, default=True)
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
