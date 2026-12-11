@@ -166,7 +166,7 @@ def movement_svg(rep):
         o.append(f'<circle cx="{sx(_view(hb, hand)):.1f}" cy="{sy(ivb):.1f}" r="2.2" fill="{get_pitch_color(t)}" opacity=".28"/>')
     for t in rep["types"]:
         c = get_pitch_color(t["type"])
-        if t["exp_ivb"] is not None and t["ivb"] is not None:
+        if None not in (t["exp_ivb"], t["exp_hb"], t["ivb"], t["hb"]):
             ex, hx = _view(t["exp_hb"], hand), _view(t["hb"], hand)
             o.append(f'<line x1="{sx(ex):.1f}" y1="{sy(t["exp_ivb"]):.1f}" x2="{sx(hx):.1f}" y2="{sy(t["ivb"]):.1f}" '
                      f'stroke="{c}" stroke-width="1" opacity=".6"/>')
@@ -184,7 +184,9 @@ def movement_svg(rep):
 
 # ------------------------------------------------------------------ tables
 def _vs(t, hand="R"):
-    if t["exp_ivb"] is None:
+    # Dec 2026 fix: a pitch type can have a release (so park comps exist) but no movement reading at all
+    # (older Rapsodo game pitches have HB but no IVB) -- then there's nothing to compare.
+    if t["exp_ivb"] is None or t["ivb"] is None or t["hb"] is None or t["exp_hb"] is None:
         return f'<span class="muted">{t["n_comps"]} comps</span>' if t["n_comps"] else '<span class="muted">—</span>'
     dv, dh = round(t["ivb"] - t["exp_ivb"]) + 0, round(_view(t["hb"] - t["exp_hb"], hand)) + 0
     return f'{dv:+d} IVB, {dh:+d} HB'

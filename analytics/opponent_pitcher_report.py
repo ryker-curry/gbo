@@ -463,7 +463,7 @@ def takeaways(types, hand):
                      + (f", tops {fb['max']:.0f}" if fb["max"] and fb["max"] - fb["velo"] >= 1 else "")
                      + f" ({fb['n']} seen).")
     for t in types:
-        if t["exp_ivb"] is None or t["ivb"] is None:
+        if t["exp_ivb"] is None or t["ivb"] is None or t["hb"] is None or t["exp_hb"] is None:
             continue
         bits = []
         dv = t["ivb"] - t["exp_ivb"]

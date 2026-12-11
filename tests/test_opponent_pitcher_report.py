@@ -207,3 +207,16 @@ def test_looks_like_uses_psu_and_opponents_faced():
     html = render_pitcher(rep)
     assert "Closest PSU pitch" in html and "Closest opponent we've faced" in html
     assert "(Emporia State)" in html and "we&#x27;ve faced it" in html or "we've faced it" in html
+
+
+def test_pitch_type_with_release_but_no_movement_renders():
+    # Live bug (Dec 10 2026): older Rapsodo game pitches have HB but no IVB, so a 2-seamer had park comps
+    # (from its release) but ivb = None -> "unsupported operand type(s) for -: 'NoneType' and 'float'".
+    rep = opr.build_from_rows(TARGET, _park())
+    rep.update(name="PSU RHP", team="Pitt State", jersey="5", is_psu=True, source="Rapsodo")
+    t = next(t for t in rep["types"] if t["exp_ivb"] is not None)
+    t["ivb"] = None
+    opr.takeaways(rep["types"], "R")
+    assert "PSU RHP" in render_pitcher(rep)
+    t["ivb"], t["hb"] = 5.0, None
+    assert "PSU RHP" in render_pitcher(rep)
