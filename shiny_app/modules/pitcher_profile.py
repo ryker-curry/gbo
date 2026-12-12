@@ -138,6 +138,7 @@ from visualizations.arsenal_plan_chart import plan_movement_figure, progress_fig
 from visualizations.best_zone_chart import best_zone_figure
 
 import ui_helpers
+import pitch_replay
 import scoring_chances_display
 from analytics import league_baselines
 import format_helpers
@@ -3875,6 +3876,12 @@ def pitcher_profile_server(input, output, session, app_state):
                      "always lower than Zone Execution %.",
                      class_="text-muted small"),
                 output_widget("pp_miss_map"),
+                ui.hr(),
+                ui.p(ui.strong("Replay a Pitch")),
+                ui.p("Every located pitch in these filters, where it crossed the plate. Tap one to watch it: the "
+                     "delivery, the ball's flight, the hitter's result, and the called spot vs where it went. "
+                     "Prev / Next in the replay walk the pitches shown here.", class_="text-muted small"),
+                ui.output_ui("pp_replay_picker"),
             )
         return ui.div(
             # Oct 2026 (Ryker): Zone Execution % -- called cell + 6 in cushion.
@@ -3924,6 +3931,13 @@ def pitcher_profile_server(input, output, session, app_state):
             output_widget("pp_miss_map"),
 
             ui.hr(),
+            ui.p(ui.strong("Replay a Pitch")),
+            ui.p("Every located pitch in these filters, where it crossed the plate. Tap one to watch it: the "
+                 "delivery, the ball's flight, the hitter's result, and the called spot vs where it went. "
+                 "Prev / Next in the replay walk the pitches shown here.", class_="text-muted small"),
+            ui.output_ui("pp_replay_picker"),
+
+            ui.hr(),
             ui.p(ui.strong("Attack Zones")),
             ui.p(
                 "Heart = down the middle, Shadow = straddles the zone edge, Chase = tempting but outside, Waste "
@@ -3953,6 +3967,44 @@ def pitcher_profile_server(input, output, session, app_state):
             ui.output_ui("pp_targeting_plan_table"),
             output_widget("pp_targeting_plan_chart"),
         )
+
+    @render.ui
+    def pp_replay_picker():
+        """Dec 2026, Ryker: tap-to-replay zone (pitch_replay.py). Same page
+        filters as the rest of the Command tab; a Player only ever gets his
+        own pitches (_current_player_id)."""
+        if not app_state.is_authenticated():
+            return None
+        req("pp_tab" in input)
+        if not _shows("command"):
+            return None
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
+            return None
+        f = _current_filters()
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            if pid is None:
+                return None
+            player = db.query(Player).filter(Player.player_id == pid).first()
+            pitches = profile_queries.get_pitcher_profile_pitches(
+                db, pid, date_from=f["date_from"], date_to=f["date_to"], pitch_type=f["pitch_type"],
+                game_scope=f["game_scope"], game_id=f["game_id"],
+            )
+            if not pitches:
+                return None
+            try:
+                return pitch_replay.picker_ui(
+                    pitch_replay.build_payload(db, pitches, player),
+                    caption="Dots are colored by pitch type; a cream ring = missed the called spot by more than 6 in.",
+                )
+            except Exception:  # noqa: BLE001
+                import sys as _sys, error_log as _el
+                _el.record(*_sys.exc_info(), output_name="pitch_replay (deep dive)")
+                return ui.p("Replay isn't available right now.", class_="text-muted small")
+        finally:
+            db.close()
 
     @render.ui
     def pp_zone_exec():

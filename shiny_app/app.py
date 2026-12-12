@@ -68,6 +68,7 @@ import nav  # noqa: E402
 import ui_helpers  # noqa: E402
 import theme  # noqa: E402
 import click_widgets  # noqa: E402
+import pitch_replay  # noqa: E402
 from modules import (  # noqa: E402
     dashboard, player_schedule, player_stats, players, assessments, video_import,
     team_schedule, player_assignments, at_appointments, rapsodo_import, assessment_import,
@@ -202,6 +203,10 @@ app_ui = ui.page_fluid(
     # in the app could ever have worked, regardless of the clickmode fix
     # in strike_zone.py/field_location.py made the same day).
     ui.tags.script(click_widgets.CLICK_CAPTURE_JS),
+    # Dec 2026: shared animated pitch replay (Game Breakdown pitch detail +
+    # Pitcher Deep Dive Command tab) -- see pitch_replay.py.
+    ui.tags.style(pitch_replay.PITCH_REPLAY_CSS),
+    ui.tags.script(pitch_replay.PITCH_REPLAY_JS),
     ui.output_ui("shell"),
     title="Gorilla Baseball Operations",
     style="padding:0;",

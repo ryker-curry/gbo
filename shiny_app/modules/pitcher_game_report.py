@@ -76,6 +76,7 @@ from visualizations.hitter_pitch_chart import at_bat_pitch_locations_chart
 from analytics.hitter_report import _ABBR as _HR_ABBR
 import chart_helpers
 import ui_helpers
+import pitch_replay
 import deep_link
 from analytics import league_baselines
 import format_helpers
@@ -2583,8 +2584,8 @@ def pitcher_game_report_server(input, output, session, app_state):
             return ui.div(
                 ui.p(ui.strong("Pitch-by-Pitch")),
                 ui.p(
-                    "Every pitch in this outing, in order. Pick one below to see its Rapsodo numbers, actual "
-                    "location, and estimated arm angle.",
+                    "Every pitch in this outing, in order. Pick one below to watch it replayed -- delivery, "
+                    "ball flight, the hitter's result, and the called spot vs where it went -- plus its numbers.",
                     class_="text-muted small",
                 ),
                 ui_helpers.render_dict_table(rows),
@@ -2752,9 +2753,23 @@ def pitcher_game_report_server(input, output, session, app_state):
             if p.ends_plate_appearance and p.ab_outcome:
                 result_bits.append(f"AB Outcome: {p.ab_outcome}")
 
+            # Dec 2026, Ryker: animated pitch replay (pitch_replay.py) on the
+            # picked pitch; Prev/Next walk his whole outing client-side. A
+            # replay problem never takes the rest of the card down with it.
+            try:
+                replay_block = pitch_replay.replay_ui(
+                    pitch_replay.build_payload(db, own_pitches, pitcher), start_id=p.game_pitch_id,
+                    caption="Prev / Next step through his whole outing in order.",
+                )
+            except Exception:  # noqa: BLE001
+                import sys as _sys, error_log as _el
+                _el.record(*_sys.exc_info(), output_name="pitch_replay (game breakdown)")
+                replay_block = None
+
             return ui.div(
                 ui.hr(),
                 ui.p(ui.strong(f"Pitch {own_idx} — {label}")),
+                replay_block,
                 ui.layout_columns(
                     location_block,
                     ui.div(
