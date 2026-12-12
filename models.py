@@ -2994,6 +2994,32 @@ class CatcherThrowTiming(Base):
     throw_s = Column(Numeric(5, 3), nullable=True)
     pop_time = Column(Numeric(5, 3), nullable=True)
     result = Column(String(10), nullable=True)            # 'out' / 'safe' / None (throwdown)
+    # Dec 12 2026, Ryker: runner clock for the steal replay (migrate_runner_timing.py).
+    # A steal / pickoff = time to plate (video_pitch_timing, same AWRE pitch) + pop
+    # time here, raced against runner_time (first move -> bag).
+    runner_name = Column(String(120), nullable=True)
+    runner_team = Column(String(120), nullable=True)
+    is_our_runner = Column(Boolean, nullable=False, default=False)
+    runner_player_id = Column(Integer, ForeignKey("players.player_id", ondelete="SET NULL"), nullable=True, index=True)
+    runner_opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True)
+    from_base = Column(Integer, nullable=True)            # 1 = stealing 2nd, 2 = stealing 3rd
+    runner_first_move_s = Column(Numeric(7, 3), nullable=True)   # seconds into the AWRE clip
+    runner_arrival_s = Column(Numeric(7, 3), nullable=True)
+    runner_time = Column(Numeric(5, 3), nullable=True)    # first move -> bag
+    # where the throw arrived at the bag (side relative to the runner's path, height)
+    arrival_side = Column(String(12), nullable=True)      # runner side / on line / away side
+    arrival_height = Column(String(12), nullable=True)    # high / chest / tag height / short hop / in dirt
+    arrival_x_in = Column(Numeric(5, 1), nullable=True)   # optional measured spot: + = runner side
+    arrival_z_in = Column(Numeric(5, 1), nullable=True)   # inches above the bag
+    # pitcher pickoffs live here too (thrower = 'pitcher'; pop_time stays empty)
+    thrower = Column(String(10), nullable=False, default="catcher")
+    pitcher_name = Column(String(120), nullable=True)
+    pitcher_team = Column(String(120), nullable=True)
+    is_our_pitcher = Column(Boolean, nullable=False, default=False)
+    pitcher_player_id = Column(Integer, ForeignKey("players.player_id", ondelete="SET NULL"), nullable=True)
+    pitcher_opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True)
+    move_s = Column(Numeric(5, 3), nullable=True)         # pitcher first move -> release on a pickoff
+    pickoff_first_move_s = Column(Numeric(7, 3), nullable=True)   # clip seconds of that first move
     source = Column(String(12), nullable=False, default="tracker")   # tracker / manual
     flag = Column(String(80), nullable=True)
     review_status = Column(String(12), nullable=False, default="auto")

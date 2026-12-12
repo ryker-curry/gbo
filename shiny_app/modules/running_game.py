@@ -15,6 +15,7 @@ from analytics.weekly_report import season_start
 import video_timing_display as vtd
 import play_race_panel
 import ui_helpers
+import run_replay
 from analytics import play_race
 
 STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator")
@@ -26,6 +27,9 @@ def running_game_ui():
         ui_helpers.page_header("Running Game", "Times to the plate, holds and tempo from game video"),
         ui.output_ui("rg_filters"),
         ui.output_ui("rg_body"),
+        # Dec 12 2026, Ryker: Running Game Replay -- real, fully timed steals,
+        # pickoffs and throwdowns (catcher view = pick a catcher).
+        ui.output_ui("rg_run_replay"),
         # Dec 2026, Ryker: Play Races (UAB-style 2D tracking) -- defense clock vs runner clock.
         ui.output_ui("rg_play_races"),
         ui_helpers.page_footer(),
@@ -53,6 +57,66 @@ def running_game_server(input, output, session, app_state):
     # Sample plays until the video timing models are locked; then this becomes
     # the real plays for the page's date range.
     play_race_panel.play_race_panel_server("rg_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def rg_run_replay():
+        if not _allowed():
+            return None
+        req("rg_from" in input)
+        from analytics import run_game_plays
+        db = get_session()
+        try:
+            plays = run_game_plays.timed_plays(db, input.rg_from(), input.rg_to())
+        finally:
+            db.close()
+        # player picker: everyone in these plays (catchers / pitchers / runners), PSU first
+        people = {}
+        for pl in plays:
+            for role, key, ours in (("C", "catcher", "our_catcher"), ("P", "pitcher", "our_pitcher"), ("R", "runner", "our_runner")):
+                nm = pl.get(key)
+                if nm and not (role == "C" and pl["type"] == "ppick") and not (role == "P" and pl["type"] == "throwdown"):
+                    people.setdefault(nm, [set(), bool(pl.get(ours))])[0].add(role)
+        order = sorted(people.items(), key=lambda kv: (not kv[1][1], kv[0]))
+        words = {"C": "catcher", "P": "pitcher", "R": "runner"}
+        pchoices = {"__all__": "Everyone"} | {nm: f"{nm} ({'/'.join(words[r] for r in sorted(v[0]))}){'' if v[1] else ' -- opp'}"
+                                               for nm, v in order}
+        return ui.div(
+            ui.h5("Running Game Replay", class_="gbo-section-title", style="margin-top:28px;"),
+            ui.p("Every fully timed steal, pickoff and catcher throwdown in the date range above, drawn to scale: the "
+                 "defense clock racing the runner, the margin, and where the throw arrived. Pick a catcher to see just "
+                 "his throws.", class_="text-muted small"),
+            ui.layout_columns(
+                ui.input_select("rg_rr_who", "Plays", choices={"all": "All", "def": "PSU on defense (our catchers / pitchers)",
+                                                               "run": "PSU runners", "opp": "Opponent catchers & pitchers"}),
+                ui.input_select("rg_rr_player", "Player", choices=pchoices),
+                col_widths=[6, 6],
+            ) if plays else None,
+            ui.output_ui("rg_run_replay_body") if plays else
+            ui_helpers.empty_state("No fully timed running-game plays in this range yet. They show once catcher throws "
+                                   "(with runner times) and pitch timing are imported."),
+        )
+
+    @render.ui
+    def rg_run_replay_body():
+        if not _allowed():
+            return None
+        req("rg_rr_who" in input)
+        from analytics import run_game_plays
+        db = get_session()
+        try:
+            plays = run_game_plays.timed_plays(db, input.rg_from(), input.rg_to())
+        finally:
+            db.close()
+        who, person = input.rg_rr_who(), (input.rg_rr_player() if "rg_rr_player" in input else "__all__")
+        if who == "def":
+            plays = [p for p in plays if (p.get("our_catcher") and p["type"] != "ppick") or (p.get("our_pitcher") and p["type"] != "throwdown")]
+        elif who == "run":
+            plays = [p for p in plays if p.get("our_runner")]
+        elif who == "opp":
+            plays = [p for p in plays if not (p.get("our_catcher") or p.get("our_pitcher"))]
+        if person != "__all__":
+            plays = [p for p in plays if person in (p.get("catcher"), p.get("pitcher"), p.get("runner"))]
+        return run_replay.replay_ui(plays, empty="No plays for these filters.")
 
     @render.ui
     def rg_play_races():

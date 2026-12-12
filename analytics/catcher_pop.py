@@ -56,8 +56,10 @@ def summarize(rows):
 
 
 def base_query(db):
+    # Dec 12 2026: pitcher pickoffs share the table (thrower = 'pitcher') -- keep them out of catcher stats
     return db.query(CatcherThrowTiming).filter(CatcherThrowTiming.active.is_(True),
-                                                CatcherThrowTiming.review_status != "rejected")
+                                                CatcherThrowTiming.review_status != "rejected",
+                                                CatcherThrowTiming.thrower != "pitcher")
 
 
 def team_catchers(db, opponent_team_id):

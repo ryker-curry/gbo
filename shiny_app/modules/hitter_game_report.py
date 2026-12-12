@@ -51,6 +51,7 @@ from modules.hitter_tracking import _compute_zone_scores, _build_zone_heatmap_fi
 
 from strike_zone import location_words  # noqa: F401 (moved to strike_zone, Oct 2026; shared with Pitcher Game Breakdown)
 import ui_helpers
+import run_replay
 import game_filters
 import pitch_replay
 import play_race_panel
@@ -82,7 +83,9 @@ HGR_PARTS = {
 HGR_RESEARCH = {"approach": "Approach (full: discipline, count leverage, zone tiers)",
                 "batted": "Batted Balls (full: contact quality by zone)",
                 # Dec 2026, Ryker: UAB-style play races. Staff only for now (sample plays).
-                "play_races": "Play Races (defense vs runner)"}
+                "play_races": "Play Races (defense vs runner)",
+                # Dec 12 2026, Ryker: real, fully timed steals / pickoffs / throwdowns (run_replay.py).
+                "run_replay": "Running Game Replay (steals, pickoffs, throwdowns)"}
 HGR_STAFF_ONLY_RESEARCH = {"play_races"}
 
 
@@ -227,6 +230,7 @@ def hitter_game_report_ui():
         ui.output_ui("at_bat_section"),
         ui.output_ui("contact_by_zone_section"),
         ui.output_ui("hgr_play_races"),
+        ui.output_ui("hgr_run_replay"),
         ui_helpers.page_footer(),
     )
 
@@ -297,6 +301,34 @@ def hitter_game_report_server(input, output, session, app_state):
     # Dec 2026, Ryker: Play Races. Sample plays until the video timing models
     # are locked; then this becomes the real plays from the picked game.
     play_race_panel.play_race_panel_server("hgr_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def hgr_run_replay():
+        """Dec 12 2026, Ryker: the running-game replay for this game -- every
+        fully timed steal, pickoff and throwdown. A Player sees only plays he
+        ran, caught or pitched in."""
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("hgr_tab" in input)
+        if _view() != "run_replay":
+            return None
+        req("game_select" in input)
+        from analytics import run_game_plays
+        db = get_session()
+        try:
+            plays = run_game_plays.timed_plays(db, game_id=int(input.game_select()))
+            if app_state.role_name() == "Player":
+                me = _my_hitter(db)
+                plays = run_game_plays.for_player(plays, me.player_id) if me is not None else []
+        finally:
+            db.close()
+        return ui.div(
+            ui.h5("Running Game Replay", class_="gbo-section-title", style="margin-top:12px;"),
+            ui.p("Steals, pickoffs and catcher throwdowns from this game, drawn to scale: the defense clock (time to "
+                 "plate or the pitcher's move, plus the catcher's exchange and throw) racing the runner, and where the "
+                 "throw arrived. Only plays with every piece timed from video show.", class_="text-muted small"),
+            run_replay.replay_ui(plays, empty="No fully timed running-game plays for this game yet."),
+        )
 
     @render.ui
     def hgr_play_races():

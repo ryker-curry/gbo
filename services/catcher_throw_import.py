@@ -18,6 +18,27 @@ throwdowns). Column names (order doesn't matter, extra columns are ignored):
     result         out / safe (blank for throwdowns)
     flag           anything the timer wasn't sure about -> review queue
 
+  Runner (Dec 12 2026, optional -- steals and pickoffs):
+    runner_name        "First Last"
+    runner_team        team name as AWRE shows it
+    from_base          1 (stealing 2nd) or 2 (stealing 3rd); defaults to base - 1
+    runner_first_move  seconds into the clip, runner's first move toward the base
+    runner_arrival     seconds into the clip, runner reaches the bag (or the tag)
+    runner_time        seconds, first move -> bag (arrival - first move when blank)
+
+  Throw arrival (optional, any throw):
+    arrival_side       runner side / on line / away side
+    arrival_height     high / chest / tag height / short hop / in dirt
+    arrival_x, arrival_z  optional measured spot in inches (x + = runner side, z = above the bag)
+
+  Pitcher pickoffs (Dec 12 2026): same file, thrower = pitcher, throw_type = pickoff
+    thrower            catcher (default) / pitcher
+    pitcher_name, pitcher_team
+    move               seconds, pitcher's first move -> release
+    pickoff_first_move seconds into the clip of that first move (lines the runner's read up with it)
+    throw              seconds, release -> ball caught at the bag
+    (pitcher rows leave pop empty so they never count as catcher pop times)
+
 Links PSU catchers by name, their catchers to the opponent's roster (adds a
 name GBO hasn't seen, position C), and the GBO game by date (+ opponent).
 Re-importing the same file updates rows instead of duplicating them, and
@@ -31,6 +52,12 @@ from datetime import datetime
 from models import CatcherThrowTiming, Game, OpponentPlayer, Player
 
 OUR_TEAM = "Pittsburg State University"
+ARRIVAL_SIDES = {"runner side": "runner side", "runner": "runner side", "into runner": "runner side",
+                 "on line": "on line", "on the bag": "on line", "on": "on line", "line": "on line", "center": "on line",
+                 "away side": "away side", "away": "away side", "wide": "away side"}
+ARRIVAL_HEIGHTS = {"high": "high", "over": "high", "chest": "chest", "tag height": "tag height", "tag": "tag height",
+                   "knee": "tag height", "knees": "tag height", "low": "tag height",
+                   "short hop": "short hop", "hop": "short hop", "in dirt": "in dirt", "dirt": "in dirt", "bounce": "in dirt"}
 THROW_TYPES = {"steal": "steal", "sb": "steal", "cs": "steal", "attempt": "steal",
                "throwdown": "throwdown", "throw down": "throwdown", "between innings": "throwdown", "warmup": "throwdown",
                "pickoff": "pickoff", "backpick": "pickoff", "back pick": "pickoff"}
@@ -63,6 +90,9 @@ def build_records(rows, game_date):
     recs, seen = [], Counter()
     for i, r in enumerate(rows):
         ttype = THROW_TYPES.get((r.get("throw_type") or "steal").strip().lower(), "steal")
+        thrower = "pitcher" if (r.get("thrower") or "").strip().lower() in ("pitcher", "p") else "catcher"
+        if thrower == "pitcher":
+            ttype = "pickoff"
         transfer, throw = _num(r.get("transfer")), _num(r.get("throw"))
         pop = _num(r.get("pop"))
         if pop is None and transfer is not None and throw is not None:
@@ -72,16 +102,46 @@ def build_records(rows, game_date):
         game = _int(r.get("game_id"))
         log = _int(r.get("log_id"))
         if log is not None:
-            uid = f"{game or game_date}-{log}-{ttype}"
+            uid = f"{game or game_date}-{log}-{ttype}" + ("-p" if thrower == "pitcher" else "")
         else:
-            k = (game or str(game_date), _inning(r.get("inning")), _name_key(name), ttype)
+            who = name if thrower == "catcher" else ((r.get("pitcher_name") or "").strip() or None)
+            k = (game or str(game_date), _inning(r.get("inning")), _name_key(who), ttype + ("-p" if thrower == "pitcher" else ""))
             seen[k] += 1
             uid = f"{k[0]}-{k[1]}-{k[2].replace(' ', '_')}-{ttype}-{seen[k]}"
         res = (r.get("result") or "").strip().lower() or None
         flag = (r.get("flag") or "").strip() or None
-        if pop is not None and not (1.5 <= pop <= 3.0):
+        if pop is not None and not (1.5 <= pop <= 3.0) and (r.get("thrower") or "").strip().lower() not in ("pitcher", "p"):
             flag = (flag + "; " if flag else "") + f"pop {pop:.2f} s looks off"
+        # runner clock (optional): first move -> bag
+        r_first, r_arr = _num(r.get("runner_first_move")), _num(r.get("runner_arrival"))
+        r_time = _num(r.get("runner_time"))
+        if r_time is None and r_first is not None and r_arr is not None:
+            r_time = round(r_arr - r_first, 3)
+        r_name = (r.get("runner_name") or "").strip() or None
+        r_team = (r.get("runner_team") or "").strip() or None
+        base_to = _int(r.get("base")) or (2 if ttype != "pickoff" else 1)
+        if r_time is not None and ttype == "steal" and not (2.6 <= r_time <= 4.8):
+            flag = (flag + "; " if flag else "") + f"runner {r_time:.2f} s looks off"
+        # where the throw got to the bag
+        a_side = ARRIVAL_SIDES.get((r.get("arrival_side") or "").strip().lower())
+        a_height = ARRIVAL_HEIGHTS.get((r.get("arrival_height") or "").strip().lower())
+        # pitcher pickoff: thrower = pitcher, move = first move -> release; no pop time
+        p_name = (r.get("pitcher_name") or "").strip() or None
+        p_team = (r.get("pitcher_team") or "").strip() or None
+        move = _num(r.get("move"))
+        if thrower == "pitcher":
+            pop = None
+            if move is not None and not (0.6 <= move <= 2.0):
+                flag = (flag + "; " if flag else "") + f"pickoff move {move:.2f} s looks off"
         recs.append({
+            "thrower": thrower, "pitcher_name": p_name, "pitcher_team": p_team, "is_our_pitcher": p_team == OUR_TEAM,
+            "move_s": move, "pickoff_first_move_s": _num(r.get("pickoff_first_move")) if thrower == "pitcher" else None,
+            "arrival_side": a_side, "arrival_height": a_height,
+            "arrival_x_in": _num(r.get("arrival_x")), "arrival_z_in": _num(r.get("arrival_z")),
+            "runner_name": r_name, "runner_team": r_team, "is_our_runner": r_team == OUR_TEAM,
+            "from_base": _int(r.get("from_base")) or (base_to - 1 if ttype == "steal" and base_to in (2, 3) else
+                                                     (base_to if ttype == "pickoff" else None)),
+            "runner_first_move_s": r_first, "runner_arrival_s": r_arr, "runner_time": r_time,
             "source_uid": uid[:80], "awre_game_id": game, "awre_log_id": log,
             "awre_share_url": r.get("share_url") or None, "game_date": game_date,
             "catcher_name": name, "catcher_team": team, "is_our_catcher": team == OUR_TEAM,
@@ -119,6 +179,32 @@ def link(db, recs, game_date, opponent=None):
                 roster[key] = op
                 added_names.append(op.player_name)
             r["opponent_player_id"] = op.opponent_player_id
+        # pitcher (pickoffs): PSU roster by name, else their roster
+        pkey = _name_key(r.get("pitcher_name"))
+        if pkey and r.get("is_our_pitcher"):
+            r["pitcher_player_id"] = players.get(pkey)
+        elif pkey and game and game.opponent_team_id:
+            pop_ = roster.get(pkey)
+            if pop_ is None:
+                pop_ = OpponentPlayer(team_id=game.opponent_team_id, player_name=pkey.title(), position="P")
+                db.add(pop_)
+                db.flush()
+                roster[pkey] = pop_
+                added_names.append(pop_.player_name)
+            r["pitcher_opponent_player_id"] = pop_.opponent_player_id
+        # runner: PSU roster by name, else their roster (position left blank)
+        rkey = _name_key(r.get("runner_name"))
+        if rkey and r.get("is_our_runner"):
+            r["runner_player_id"] = players.get(rkey)
+        elif rkey and game and game.opponent_team_id:
+            rop = roster.get(rkey)
+            if rop is None:
+                rop = OpponentPlayer(team_id=game.opponent_team_id, player_name=rkey.title())
+                db.add(rop)
+                db.flush()
+                roster[rkey] = rop
+                added_names.append(rop.player_name)
+            r["runner_opponent_player_id"] = rop.opponent_player_id
     return {"game_id": game.game_id if game else None, "games_found": len(games),
             "our_unmatched": sorted({r["catcher_name"] for r in recs if r["is_our_catcher"] and not r.get("player_id")} - {None}),
             "added_to_roster": added_names}
