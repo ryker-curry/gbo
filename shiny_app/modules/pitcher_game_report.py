@@ -2563,23 +2563,33 @@ def pitcher_game_report_server(input, output, session, app_state):
 
             rows = []
             choices = {}
+            # Dec 2026, Ryker: find pitches by at-bat -- the picker groups by
+            # at-bat (hitter + result) and each option reads "AB 3 · Pitch 2
+            # (1-1)", instead of one long list of game pitch numbers.
             # Per-pitcher pitch number (Ryker, Sept 2026: "I want the pitch
-            # number to be specific to that specific pitcher" -- pitch_sequence
-            # is the game-wide count across both pitchers, e.g. the 52nd pitch
-            # of the game could be this pitcher's 5th). `pitches` here is
-            # already filtered to this one pitcher+game and sorted above, so
-            # the pitcher-specific number is just its position in this list.
-            for own_idx, p in enumerate(pitches, start=1):
-                label = p.pitch_type.type_name if p.pitch_type is not None else "Unspecified"
-                rap = rap_by_gp.get(p.game_pitch_id)
-                rows.append({
-                    "#": own_idx,
-                    "Pitch Type": label,
-                    "Velo": f"{float(rap.velocity):.1f} mph" if rap is not None and rap.velocity is not None else "—",
-                    "Result": p.pitch_outcome or "—",
-                    "AB Outcome": p.ab_outcome if (p.ends_plate_appearance and p.ab_outcome) else "—",
-                })
-                choices[str(p.game_pitch_id)] = f"Pitch {own_idx} — {label} — {p.pitch_outcome or 'unknown result'}"
+            # number to be specific to that specific pitcher") stays as "#".
+            own_no = {p.game_pitch_id: i for i, p in enumerate(pitches, start=1)}
+            for ab_no, pa in enumerate(_group_into_plate_appearances(pitches), start=1):
+                bname, bhand = _batter_of(db, pa[0])
+                who = (bname or "Unknown hitter") + (f" ({bhand}HH)" if bhand in ("R", "L") else "")
+                ab_res = pa[-1].ab_outcome if (pa[-1].ends_plate_appearance and pa[-1].ab_outcome) else "In progress"
+                group = {}
+                for k, p in enumerate(pa, start=1):
+                    label = p.pitch_type.type_name if p.pitch_type is not None else "Unspecified"
+                    rap = rap_by_gp.get(p.game_pitch_id)
+                    cnt = f"{p.balls_before}-{p.strikes_before}" if p.balls_before is not None and p.strikes_before is not None else "—"
+                    rows.append({
+                        "#": own_no.get(p.game_pitch_id, "—"),
+                        "At-bat": f"AB {ab_no} · {bname or 'Unknown'}" if k == 1 else "",
+                        "Pitch": k,
+                        "Count": cnt,
+                        "Pitch Type": label,
+                        "Velo": f"{float(rap.velocity):.1f} mph" if rap is not None and rap.velocity is not None else "—",
+                        "Result": p.pitch_outcome or "—",
+                        "AB Outcome": p.ab_outcome if (p.ends_plate_appearance and p.ab_outcome) else "—",
+                    })
+                    group[str(p.game_pitch_id)] = f"AB {ab_no} · Pitch {k} ({cnt}) — {label} — {p.pitch_outcome or 'no result'}"
+                choices[f"At-bat {ab_no} — Inning {pa[0].inning} vs {who} — {ab_res}"] = group
 
             return ui.div(
                 ui.p(ui.strong("Pitch-by-Pitch")),
@@ -2589,11 +2599,47 @@ def pitcher_game_report_server(input, output, session, app_state):
                     class_="text-muted small",
                 ),
                 ui_helpers.render_dict_table(rows),
-                ui.input_select("selected_pitch_id", "Pitch detail", choices=choices),
+                ui.div(
+                    ui.input_select("selected_pitch_id", "Pitch detail (grouped by at-bat)", choices=choices),
+                    ui.input_action_button("pbp_prev", "Prev pitch", class_="btn-sm"),
+                    ui.input_action_button("pbp_next", "Next pitch", class_="btn-sm"),
+                    style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;",
+                ),
                 ui.output_ui("pitch_detail_card"),
             )
         finally:
             db.close()
+
+    # Dec 2026, Ryker: "a button where we can click next pitch" -- steps the
+    # Pitch detail picker (and with it the whole card + replay) through his
+    # outing in order, across at-bats.
+    def _step_pitch(delta):
+        if "game_select" not in input or "pitcher_select" not in input or "selected_pitch_id" not in input:
+            return
+        db = get_session()
+        try:
+            ids = [str(gp.game_pitch_id) for gp in sorted(
+                get_pitching_pitches(db, int(input.pitcher_select()), game_id=int(input.game_select())),
+                key=lambda gp: gp.pitch_sequence)]
+        finally:
+            db.close()
+        if not ids:
+            return
+        cur = input.selected_pitch_id()
+        i = ids.index(cur) if cur in ids else -1
+        j = min(max(i + delta, 0), len(ids) - 1)
+        if j != i:
+            ui.update_select("selected_pitch_id", selected=ids[j])
+
+    @reactive.effect
+    @reactive.event(input.pbp_next)
+    def _pbp_next():
+        _step_pitch(1)
+
+    @reactive.effect
+    @reactive.event(input.pbp_prev)
+    def _pbp_prev():
+        _step_pitch(-1)
 
     @render.ui
     def pitch_detail_card():
@@ -2753,6 +2799,19 @@ def pitcher_game_report_server(input, output, session, app_state):
             if p.ends_plate_appearance and p.ab_outcome:
                 result_bits.append(f"AB Outcome: {p.ab_outcome}")
 
+            # Dec 2026, Ryker: name the pitch by at-bat ("AB 3 · Pitch 2 (1-1)"),
+            # same as the picker, with his own pitch number after it.
+            pitch_heading = f"Pitch {own_idx} — {label}"
+            for _ab, _pa in enumerate(_group_into_plate_appearances(own_pitches), start=1):
+                _k = next((i for i, gp in enumerate(_pa, start=1) if gp.game_pitch_id == p.game_pitch_id), None)
+                if _k is not None:
+                    _bn, _ = _batter_of(db, _pa[0])
+                    _cnt = (f" ({p.balls_before}-{p.strikes_before})"
+                            if p.balls_before is not None and p.strikes_before is not None else "")
+                    pitch_heading = (f"AB {_ab}{(' vs ' + _bn) if _bn else ''} · Pitch {_k}{_cnt} — {label}"
+                                     f"  (his pitch #{own_idx})")
+                    break
+
             # Dec 2026, Ryker: animated pitch replay (pitch_replay.py) on the
             # picked pitch; Prev/Next walk his whole outing client-side. A
             # replay problem never takes the rest of the card down with it.
@@ -2768,7 +2827,7 @@ def pitcher_game_report_server(input, output, session, app_state):
 
             return ui.div(
                 ui.hr(),
-                ui.p(ui.strong(f"Pitch {own_idx} — {label}")),
+                ui.p(ui.strong(pitch_heading)),
                 replay_block,
                 ui.layout_columns(
                     location_block,

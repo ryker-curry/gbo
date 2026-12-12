@@ -51,6 +51,7 @@ from modules.hitter_tracking import _compute_zone_scores, _build_zone_heatmap_fi
 
 from strike_zone import location_words  # noqa: F401 (moved to strike_zone, Oct 2026; shared with Pitcher Game Breakdown)
 import ui_helpers
+import pitch_replay
 import play_race_panel
 from analytics import play_race
 import deep_link
@@ -568,7 +569,7 @@ def hitter_game_report_server(input, output, session, app_state):
             return ui.div(
                 ui.p(ui.strong("At-Bat by At-Bat")),
                 ui.p("Pick an at-bat to see every pitch: count, pitch type, location and result. Pick a pitch "
-                     "below the table for its own picture.", class_="text-muted small"),
+                     "below the table to watch it replayed.", class_="text-muted small"),
                 ui.input_select("ab_select", "At-bat", choices=choices),
                 ui.output_ui("at_bat_detail"),
             )
@@ -604,7 +605,8 @@ def hitter_game_report_server(input, output, session, app_state):
                     "Location": location_words(p.actual_plate_x, p.actual_plate_z, hands.get(p.game_pitch_id)),
                     "Result": outcome,
                 })
-                pitch_choices[str(p.game_pitch_id)] = f"Pitch {p.pa_pitch_number} -- {label} -- {p.pitch_outcome or 'no result'}"
+                _cnt = f"{p.balls_before}-{p.strikes_before}" if p.balls_before is not None else "--"
+                pitch_choices[str(p.game_pitch_id)] = f"AB {k} · Pitch {p.pa_pitch_number} ({_cnt}) -- {label} -- {p.pitch_outcome or 'no result'}"
             if not rap:                       # no Rapsodo on any pitch (external opponent): drop the column
                 for row in rows:
                     row.pop("Velo")
@@ -648,11 +650,64 @@ def hitter_game_report_server(input, output, session, app_state):
                                 "intrasquads). Location is from your side: in = toward you.", class_="text-muted small")),
                     col_widths=[5, 7],
                 ),
-                ui.input_select("ab_pitch_select", "Pitch detail", choices=pitch_choices),
+                ui.div(
+                    ui.input_select("ab_pitch_select", "Pitch detail", choices=pitch_choices,
+                                    selected=_take_pending_pitch(pitch_choices)),
+                    ui.input_action_button("abp_prev", "Prev pitch", class_="btn-sm"),
+                    ui.input_action_button("abp_next", "Next pitch", class_="btn-sm"),
+                    style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;",
+                ),
                 ui.output_ui("ab_pitch_card"),
             )
         finally:
             db.close()
+
+    # Dec 2026, Ryker: Prev / Next pitch buttons. They walk every pitch he
+    # saw this game in order; at the end of an at-bat they jump to the next
+    # (or previous) at-bat and land on the right pitch there.
+    _pending_pitch = reactive.value(None)
+
+    def _take_pending_pitch(choices):
+        # isolated: reading/clearing this must not make at_bat_detail redraw
+        with reactive.isolate():
+            want = _pending_pitch.get()
+            if want is not None and want in choices:
+                _pending_pitch.set(None)
+                return want
+        return None
+
+    def _step_ab_pitch(delta):
+        if "ab_select" not in input or "ab_pitch_select" not in input:
+            return
+        db = get_session()
+        try:
+            pas = _plate_appearances(db)
+        finally:
+            db.close()
+        flat = [(a, str(gp.game_pitch_id)) for a, pa in enumerate(pas, start=1) for gp in pa]
+        if not flat:
+            return
+        cur = input.ab_pitch_select()
+        i = next((n for n, (_, gid) in enumerate(flat) if gid == cur), -1)
+        j = min(max(i + delta, 0), len(flat) - 1)
+        if j == i:
+            return
+        ab, gid = flat[j]
+        if str(ab) != input.ab_select():
+            _pending_pitch.set(gid)           # at_bat_detail picks this up when it redraws
+            ui.update_select("ab_select", selected=str(ab))
+        else:
+            ui.update_select("ab_pitch_select", selected=gid)
+
+    @reactive.effect
+    @reactive.event(input.abp_next)
+    def _abp_next():
+        _step_ab_pitch(1)
+
+    @reactive.effect
+    @reactive.event(input.abp_prev)
+    def _abp_prev():
+        _step_ab_pitch(-1)
 
     @render.ui
     def ab_pitch_card():
@@ -684,9 +739,24 @@ def hitter_game_report_server(input, output, session, app_state):
                 extra.append(f"Batted ball: {p.batted_ball_type}")
             if p.ends_plate_appearance and p.ab_outcome:
                 extra.append(f"At-bat result: {p.ab_outcome}")
+            # Dec 2026, Ryker: same animated replay as the pitcher side
+            # (pitch_replay.py), hitter version -- his swing decision instead
+            # of the pitcher's call; Prev/Next walk every pitch he saw this game.
+            try:
+                game_ps = sorted(_selected_batter_pitches(db) or [], key=lambda gp: gp.pitch_sequence)
+                batter = db.query(Player).filter(Player.player_id == int(input.batter_select())).first()
+                replay_block = pitch_replay.replay_ui(
+                    pitch_replay.build_hitter_payload(db, game_ps, batter), start_id=p.game_pitch_id,
+                    caption="Prev / Next step through every pitch he saw this game.",
+                ) if game_ps else None
+            except Exception:  # noqa: BLE001
+                import sys as _sys, error_log as _el
+                _el.record(*_sys.exc_info(), output_name="pitch_replay (hitter game breakdown)")
+                replay_block = None
             return ui.div(
                 ui.hr(),
                 ui.p(ui.strong(f"Pitch {p.pa_pitch_number} -- {label}"), f"  {_vs(name, phand)}", class_="small"),
+                replay_block,
                 ui.layout_columns(
                     ui.div(pic, style="text-align:center;"),
                     ui.div(

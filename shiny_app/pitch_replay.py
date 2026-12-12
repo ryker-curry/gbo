@@ -134,7 +134,17 @@ def build_payload(db, pitches, pitcher):
         for g in db.query(Game.game_id, Game.game_date).filter(Game.game_id.in_(game_ids)):
             dates[g.game_id] = g.game_date.isoformat() if g.game_date else None
     rows = []
+    ab_no, ab_k, prev = 0, 0, None
     for n, p in enumerate(pitches, start=1):
+        # at-bat numbering for the replay's "AB 3 · Pitch 2 (1-1)" label: a
+        # new at-bat at a new game, after a pitch that ended one, or at a
+        # pitch charted as the first of its at-bat (same rule as
+        # game_stats._group_into_plate_appearances).
+        if (prev is None or p.game_id != prev.game_id or prev.ends_plate_appearance
+                or p.pa_pitch_number == 1):
+            ab_no, ab_k = ab_no + 1, 0
+        ab_k += 1
+        prev = p
         r = rap.get(p.game_pitch_id)
         label = p.pitch_type.type_name if p.pitch_type is not None else "Unspecified"
         ix, iz = _f(p.intended_plate_x, 3), _f(p.intended_plate_z, 3)
@@ -142,7 +152,7 @@ def build_payload(db, pitches, pitcher):
         box, miss, hit, near = _call_box_and_miss(ix, iz, ax, az)
         ext = _f(getattr(r, "release_extension", None)) if r is not None else None
         rows.append({
-            "id": p.game_pitch_id, "n": n, "date": dates.get(p.game_id), "inn": p.inning,
+            "id": p.game_pitch_id, "n": n, "abn": ab_no, "abk": ab_k, "date": dates.get(p.game_id), "inn": p.inning,
             "pa": p.pa_pitch_number,
             "b": p.balls_before, "s": p.strikes_before,
             "bh": hands.get(p.game_pitch_id) if hands.get(p.game_pitch_id) in ("R", "L") else None,
@@ -168,6 +178,86 @@ def build_payload(db, pitches, pitcher):
         },
         "pitches": rows,
     }
+
+
+def _pitchers_of(db, pitches):
+    """{game_pitch_id: (name, throws, height_in)} for whoever threw each
+    pitch to our hitter -- same rule as hitter_game_report._pitcher_of
+    (roster pitcher when it's one of ours, else the OpponentPlayer row,
+    else the hand charted on the pitch)."""
+    roster_ids, opp_ids = set(), set()
+    for p in pitches:
+        if not p.is_our_team_batting:
+            roster_ids.add(p.our_player_id)
+        elif p.opponent_our_player_id is not None:
+            roster_ids.add(p.opponent_our_player_id)
+        elif p.opponent_player_id is not None:
+            opp_ids.add(p.opponent_player_id)
+    roster = {}
+    if roster_ids:
+        for pl in db.query(Player.player_id, Player.first_name, Player.last_name, Player.throws, Player.height_in).filter(
+                Player.player_id.in_(roster_ids)):
+            roster[pl.player_id] = (f"{pl.first_name} {pl.last_name}", pl.throws, pl.height_in)
+    opp = {}
+    if opp_ids:
+        for o in db.query(OpponentPlayer.opponent_player_id, OpponentPlayer.player_name, OpponentPlayer.throws).filter(
+                OpponentPlayer.opponent_player_id.in_(opp_ids)):
+            opp[o.opponent_player_id] = (o.player_name, o.throws, None)
+    out = {}
+    for p in pitches:
+        if not p.is_our_team_batting:
+            who = roster.get(p.our_player_id)
+        elif p.opponent_our_player_id is not None:
+            who = roster.get(p.opponent_our_player_id)
+        else:
+            who = opp.get(p.opponent_player_id)
+        name, throws, h = who if who else (None, None, None)
+        if throws not in ("R", "L"):
+            throws = p.opponent_hand if p.opponent_hand in ("R", "L") else None
+        out[p.game_pitch_id] = (name, throws, h)
+    return out
+
+
+_SWINGS = {"Swing and Miss", "Foul", "In Play"}
+
+
+def _decision(outcome, in_zone):
+    """(label, good?) for a hitter's swing decision. good is None when it
+    isn't a clear right/wrong (e.g. HBP or not located)."""
+    if outcome is None or in_zone is None:
+        return None, None
+    swung = outcome in _SWINGS
+    if outcome == "HBP":
+        return "Hit by pitch", None
+    if swung:
+        if not in_zone:
+            return "Chase", False
+        return ("Whiff in zone", None) if outcome == "Swing and Miss" else ("Swung in zone", True)
+    return ("Good take", True) if not in_zone else ("In-zone take", False)
+
+
+def build_hitter_payload(db, pitches, batter):
+    """Hitter version (Dec 2026, Ryker: Hitter Game Breakdown): pitches one
+    of our hitters saw, in order. Same drawing; each pitch carries its own
+    pitcher (hand / height / name, since the pitcher can change), and the
+    zone panel shows his swing decision instead of the pitcher's call."""
+    base = build_payload(db, pitches, None)
+    by_id = {p.game_pitch_id: p for p in pitches}
+    who = _pitchers_of(db, pitches)
+    for row in base["pitches"]:
+        name, throws, h = who.get(row["id"], (None, None, None))
+        row["pn"], row["pth"], row["ph"] = name, throws, (_f(h, 1) if h else None)
+        if row["bh"] is None and batter is not None and batter.bats in ("R", "L"):
+            row["bh"] = batter.bats
+        inz = strike_zone.is_in_zone(row["ax"], row["az"]) if row["ax"] is not None and row["az"] is not None else None
+        row["inz"] = inz
+        row["dec"], row["decGood"] = _decision(by_id[row["id"]].pitch_outcome, inz)
+        for k in ("cb", "miss", "hit", "mp"):     # the pitcher's call isn't part of a hitter's replay
+            row[k] = None
+    base["mode"] = "hitter"
+    base["batter"] = {"name": f"{batter.first_name} {batter.last_name}" if batter is not None else "",
+                      "bats": batter.bats if batter is not None else None}
+    return base
 
 
 def _json_script(dom_id, payload):
@@ -285,10 +375,12 @@ function interp(kf,t,names){
 }
 
 /* ---------- per-pitch prep ---------- */
-function batSide(P,p){return p.bh||(P.pitcher.throws==='R'?'R':'L');}
+const PT=(P,p)=>({throws:p.pth||P.pitcher.throws||'R',h:p.ph||P.pitcher.h||73});   // hitter mode: pitcher changes pitch to pitch
+const HIT=P=>P.mode==='hitter';
+function batSide(P,p){return p.bh||(P.batter&&P.batter.bats)||(PT(P,p).throws==='R'?'R':'L');}
 function prep(P,p){
   if(p._fl) return;
-  const arm=P.pitcher.throws==='L'?-1:1, hasLoc=p.ax!=null&&p.az!=null;
+  const arm=PT(P,p).throws==='L'?-1:1, hasLoc=p.ax!=null&&p.az!=null;
   // ball flight: constant acceleration fit to release + plate location + movement
   const x0=arm*Math.abs(p.rs!=null?p.rs:1.9), y0=p.ext||6.0, z0=p.rh!=null?p.rh:5.8;
   const tx=hasLoc?-p.ax:(p.ix!=null?-p.ix:0), tz=hasLoc?p.az:(p.iz!=null?p.iz:2.5);
@@ -299,7 +391,7 @@ function prep(P,p){
   const vaa=Math.atan2(vz+az*T,vy)*180/Math.PI;
   p._fl={x0,y0,z0,T,vaa,tx,tz,at:t=>({x:x0+vx*t+.5*ax*t*t,y:y0+vy*t,z:z0+vz*t+.5*az*t*t})};
   // pitcher poses
-  const s=(P.pitcher.h||73)/12/6.1, rel=[Math.abs(x0),y0,z0];
+  const s=(PT(P,p).h||73)/12/6.1, rel=[Math.abs(x0),y0,z0];
   p._kf=KF.map(k=>{const j={};for(const n of J){const v=k.j[n];j[n]=[v[0]*s*arm,v[1]*s,v[2]*s];}
     if(k.name==='Release'){j.rha=[rel[0]*arm,rel[1],rel[2]];const sh=j.rsh;j.rel=[(sh[0]+j.rha[0])/2+.25*arm,(sh[1]+j.rha[1])/2-.3,(sh[2]+j.rha[2])/2+.05];}
     return {name:k.name,t:k.t,j};});
@@ -317,7 +409,7 @@ function prep(P,p){
   p._bk=kf.map(k=>{const j={};for(const n of BJ){const v=k.j[n];j[n]=[v[0]*m,v[1]+YC,v[2]];}if(k.tip)j.tip=tipW;return{t:k.t,j};});
   // mitt: on the called spot (glove setup isn't tracked yet)
   const gx=p.cb?-((p.cb[0]+p.cb[1])/2):(p.ix!=null?-p.ix:0), gz=p.cb?(p.cb[2]+p.cb[3])/2:(p.iz!=null?p.iz:2.5);
-  p._mitt={set:[clamp(gx,-1.4,1.4),YP+2.0,clamp(gz,.8,4.1)],rec:[tx,YP+2.0,tz]};
+  p._mitt={set:HIT(P)?[0,YP+2.0,2.5]:[clamp(gx,-1.4,1.4),YP+2.0,clamp(gz,.8,4.1)],rec:[tx,YP+2.0,tz]};   // hitter mode: no call, catcher sets up middle
   p._ta=Ta;
 }
 function mittAt(p,t){
@@ -404,7 +496,7 @@ function Scene(cv){
      c.fillStyle='#BF1E2D';c.beginPath();c.arc(Q.head.x,Q.head.y-.06*S,.37*S,Math.PI*1.02,Math.PI*1.98);c.fill();
      c.strokeStyle='#BF1E2D';c.lineWidth=.06*S;c.beginPath();c.moveTo(Q.lsh.x,Q.lsh.y);c.lineTo(Q.rsh.x,Q.rsh.y);c.stroke();}
     // release marker
-    const fl0=p._fl, rp=proj(fl0.x0,fl0.y0,fl0.z0), arm=P.pitcher.throws==='L'?-1:1;
+    const fl0=p._fl, rp=proj(fl0.x0,fl0.y0,fl0.z0), arm=PT(P,p).throws==='L'?-1:1;
     c.strokeStyle='rgba(224,82,94,.9)';c.lineWidth=2;c.beginPath();c.arc(rp.x,rp.y,14,0,Math.PI*2);c.stroke();
     if(p.rh!=null){c.fillStyle='#e0525e';c.font='600 20px system-ui,sans-serif';c.textAlign=arm>0?'left':'right';
       c.fillText(`${num(p.rh,1)} ft high · ${num(Math.abs(p.rs||0),1)} ft side`,rp.x+(arm>0?22:-22),rp.y-16);}
@@ -412,6 +504,8 @@ function Scene(cv){
     const tb=t-REL_T; if(tb>=0){const tt=Math.min(tb,fl0.T);
       c.strokeStyle='rgba(255,253,229,.5)';c.lineWidth=2;c.beginPath();
       for(let k=0;k<=40;k++){const q=fl0.at(tt*k/40),pp=proj(q.x,q.y,q.z);k?c.lineTo(pp.x,pp.y):c.moveTo(pp.x,pp.y);}c.stroke();
+      if(tb>=fl0.T&&p.ax!=null){const cp=proj(-p.ax,YP,p.az),r=Math.max(5,.16*cp.s);
+        c.fillStyle='#FFFDE5';c.beginPath();c.arc(cp.x,cp.y,r,0,Math.PI*2);c.fill();c.strokeStyle='#BF1E2D';c.lineWidth=2.5;c.stroke();}
       const b=ballAt(P,p,t); if(b&&!b.caught){
         if(b.off){c.strokeStyle='rgba(233,196,106,.7)';c.lineWidth=2;c.beginPath();
           for(let k=0;k<=20;k++){const q=ballAt(P,p,REL_T+fl0.T+b.d*k/20),pp=proj(q.x,q.y,q.z);k?c.lineTo(pp.x,pp.y):c.moveTo(pp.x,pp.y);}c.stroke();}
@@ -432,17 +526,18 @@ function Zone(cv){
     c.fillStyle='#6b645d';c.font='600 20px system-ui,sans-serif';c.textAlign='center';c.fillText(batSide(P,p)+'HH',X(bs*1.45),Z(2.5));
     c.font='500 14px system-ui,sans-serif';c.fillStyle='#5c5650';
     c.fillText(view==='pitcher'?'1B side':'3B side',60,oz+30);c.fillText(view==='pitcher'?'3B side':'1B side',W-60,oz+30);
-    if(p.cb){const x0=Math.min(X(p.cb[0]),X(p.cb[1])),w=Math.abs(X(p.cb[1])-X(p.cb[0])),y0=Z(p.cb[3]),h=(p.cb[3]-p.cb[2])*sc;
+    if(HIT(P)&&p.dec){c.fillStyle=p.decGood?'#8fd18b':(p.decGood===false?'#e0525e':'#e9c46a');c.font='700 22px system-ui,sans-serif';c.textAlign='center';c.fillText(p.dec,ox,40);}
+    if(!HIT(P)&&p.cb){const x0=Math.min(X(p.cb[0]),X(p.cb[1])),w=Math.abs(X(p.cb[1])-X(p.cb[0])),y0=Z(p.cb[3]),h=(p.cb[3]-p.cb[2])*sc;
       c.fillStyle='rgba(233,196,106,.12)';c.strokeStyle='#e9c46a';c.lineWidth=3;c.fillRect(x0,y0,w,h);c.strokeRect(x0,y0,w,h);
       c.fillStyle='#e9c46a';c.font='600 14px system-ui,sans-serif';c.textAlign='left';c.fillText('CALL',x0,y0-7);
       drawMitt(c,X((p.cb[0]+p.cb[1])/2),Z((p.cb[2]+p.cb[3])/2),34,view==='pitcher',.9);}
     const arrived=t>=REL_T+p._fl.T*.98, R=(2.9/12)/2*sc;
     if(p.ax==null){c.fillStyle='#a8a294';c.font='500 16px system-ui,sans-serif';c.textAlign='center';c.fillText('Not located',ox,Z(4.3));return;}
-    if(arrived){
-      if(p.mp&&!p.hit){c.setLineDash([6,5]);c.lineWidth=2;c.strokeStyle='#e9c46a';c.beginPath();c.moveTo(X(p.mp[0]),Z(p.mp[1]));c.lineTo(X(p.ax),Z(p.az));c.stroke();c.setLineDash([]);}
-      c.fillStyle='#FFFDE5';c.shadowColor='#FFFDE5';c.shadowBlur=14;c.beginPath();c.arc(X(p.ax),Z(p.az),R,0,Math.PI*2);c.fill();c.shadowBlur=0;
-      c.strokeStyle='#BF1E2D';c.lineWidth=2;c.beginPath();c.arc(X(p.ax),Z(p.az),R*.55,-.6,.6);c.stroke();
-    }else if(t>=REL_T){const u=(t-REL_T)/p._fl.T,q=p._fl.at(t-REL_T);c.globalAlpha=.25+.5*u;c.fillStyle='#FFFDE5';c.beginPath();c.arc(X(-q.x),Z(q.z),R*(.3+.7*u),0,Math.PI*2);c.fill();c.globalAlpha=1;}
+    if(!HIT(P)&&p.mp&&!p.hit){c.setLineDash([6,5]);c.lineWidth=2;c.strokeStyle='#e9c46a';c.beginPath();c.moveTo(X(p.mp[0]),Z(p.mp[1]));c.lineTo(X(p.ax),Z(p.az));c.stroke();c.setLineDash([]);}
+    // where it actually crossed -- always shown
+    c.fillStyle='#FFFDE5';c.beginPath();c.arc(X(p.ax),Z(p.az),R,0,Math.PI*2);c.fill();c.strokeStyle='#BF1E2D';c.lineWidth=3;c.stroke();
+    if(arrived){c.shadowColor='#FFFDE5';c.shadowBlur=16;c.fillStyle='#FFFDE5';c.beginPath();c.arc(X(p.ax),Z(p.az),R*.6,0,Math.PI*2);c.fill();c.shadowBlur=0;}
+    else if(t>=REL_T){const u=(t-REL_T)/p._fl.T,q=p._fl.at(t-REL_T);c.globalAlpha=.25+.5*u;c.fillStyle='#FFFDE5';c.beginPath();c.arc(X(-q.x),Z(q.z),R*(.3+.7*u),0,Math.PI*2);c.fill();c.globalAlpha=1;}
   };
 }
 
@@ -454,15 +549,17 @@ function build(el,P,list,startIdx,onClose){
      <canvas width="1200" height="760"></canvas>
      <div class="gbo-rp-tl">${PHASES.map(()=>'<div></div>').join('')}</div>
      <div class="gbo-rp-tll">${PHASES.map(x=>`<span>${x}</span>`).join('')}</div>
-     <div class="gbo-rp-bar"><button type="button" class="on" data-a="play">Pause</button><button type="button" data-a="prev">Prev</button><button type="button" data-a="next">Next</button>
+     <div class="gbo-rp-bar"><button type="button" class="on" data-a="play">Pause</button><button type="button" data-a="prev">Prev pitch</button><button type="button" data-a="next">Next pitch</button>
        <span class="gbo-rp-cnt"></span><div class="gbo-rp-sp">${[.25,.5,1].map(s=>`<button type="button" data-s="${s}" class="${s===.5?'on':''}">${s}x</button>`).join('')}</div></div>
    </div>
    <div class="gbo-rp-card"><div class="gbo-rp-head"><span class="gbo-rp-lbl">Zone</span><span><button type="button" data-v="pitcher" class="on">Pitcher view</button> <button type="button" data-v="catcher">Catcher view</button></span></div>
      <canvas width="600" height="560"></canvas>
-     <div class="gbo-rp-leg"><span><i class="sq"></i>Called spot (pitch call)</span><span><i style="background:#9c602c"></i>Mitt on the call</span><span><i style="background:#FFFDE5"></i>Actual</span></div>
-     <div class="gbo-rp-miss"><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Miss vs called spot</div><div class="v" data-k="miss">-</div></div><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Hit the spot?</div><div class="v" data-k="hit">-</div></div></div>
+     ${HIT(P)?`<div class="gbo-rp-leg"><span><i style="background:#FFFDE5;box-shadow:0 0 0 2px #BF1E2D inset"></i>Where it crossed</span></div>
+     <div class="gbo-rp-miss"><div class="gbo-rp-stat"><div class="gbo-rp-lbl">In the zone?</div><div class="v" data-k="inz">-</div></div><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Decision</div><div class="v" data-k="dec">-</div></div></div>`
+     :`<div class="gbo-rp-leg"><span><i class="sq"></i>Called spot (pitch call)</span><span><i style="background:#9c602c"></i>Mitt on the call</span><span><i style="background:#FFFDE5;box-shadow:0 0 0 2px #BF1E2D inset"></i>Where it crossed</span></div>
+     <div class="gbo-rp-miss"><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Miss vs called spot</div><div class="v" data-k="miss">-</div></div><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Hit the spot?</div><div class="v" data-k="hit">-</div></div></div>`}
      <div class="gbo-rp-ctx"></div>
-     <div class="gbo-rp-note">Hit the spot = in the called box or within 6 in (Zone Execution rule). The mitt marks the call; the catcher's actual setup isn't tracked.</div>
+     <div class="gbo-rp-note">${HIT(P)?'In the zone = GBO strike zone (17 in wide, 1.5 to 3.5 ft). Chase = swung at a pitch outside it; in-zone take = took a pitch inside it.':"Hit the spot = in the called box or within 6 in (Zone Execution rule). The mitt marks the call; the catcher's actual setup isn't tracked."}</div>
    </div>
   </div>
   <div class="gbo-rp-stats"></div>
@@ -474,14 +571,16 @@ function build(el,P,list,startIdx,onClose){
   const curT=()=>playing?((performance.now()-t0)/1000*speed)%CYCLE:tPause;
   function show(i){
     idx=(i+list.length)%list.length; const p=list[idx]; prep(P,p); t0=performance.now(); if(!playing) tPause=reduce?CYCLE-.2:0;
-    $('.gbo-rp-cnt').textContent=`Pitch ${idx+1} of ${list.length}`;
+    const sameGame=list.every(q=>q.date===list[0].date);
+    $('.gbo-rp-cnt').textContent=(p.abn&&sameGame?`AB ${p.abn} · Pitch ${p.abk}`:`Pitch ${p.pa||p.abk||idx+1}`)+(p.b!=null?` (${p.b}-${p.s})`:'')+` · ${idx+1} of ${list.length}`;
     const tiles=[['Velo',num(p.v,1),'mph'],['Release ht',num(p.rh,2),'ft'],['Release side',p.rs==null?null:num(Math.abs(p.rs),2),'ft'],['Extension',num(p.ext,2),'ft'],
       ['IVB',num(p.ivb,1),'in'],['HB',num(p.hb,1),'in'],['Spin',p.spin==null?null:Math.round(p.spin).toLocaleString(),'rpm'],[p.vaa!=null?'VAA':'VAA (calc)',p.vaa!=null?num(p.vaa,1):(p.v!=null?num(p._fl.vaa,1):null),'°']];
     $('.gbo-rp-stats').innerHTML=tiles.map(([l,v,u])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${l}</div><div class="v">${v==null?'—':esc(v)+`<small>${u}</small>`}</div></div>`).join('');
-    $('[data-k=miss]').innerHTML=p.miss==null?'—':(p.miss<.05?'In the box':`${p.miss}<small>in</small>`);
-    $('[data-k=hit]').textContent=p.hit==null?'—':(p.hit?'Yes':'No');
-    const side=p.bh?`${p.bh}HH`:'hitter', who=p.bn?`${esc(p.bn)} (${side})`:side;
-    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>vs ${who} · <b>${esc(p.out||'—')}</b>${p.ab?' ('+esc(p.ab)+')':''}${p.v==null?'<br>No Rapsodo reading: generic flight.':''}`;
+    if(HIT(P)){$('[data-k=inz]').textContent=p.inz==null?'—':(p.inz?'Yes':'No');$('[data-k=dec]').textContent=p.dec||'—';}
+    else{$('[data-k=miss]').innerHTML=p.miss==null?'—':(p.miss<.05?'In the box':`${p.miss}<small>in</small>`);
+      $('[data-k=hit]').textContent=p.hit==null?'—':(p.hit?'Yes':'No');}
+    const side=p.bh?`${p.bh}HH`:'hitter', who=HIT(P)?(p.pn?`${esc(p.pn)} (${PT(P,p).throws}HP)`:`${PT(P,p).throws}HP`):(p.bn?`${esc(p.bn)} (${side})`:side);
+    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>${HIT(P)?'Pitcher: ':'vs '}${who} · <b>${esc(p.out||'—')}</b>${p.ab?' ('+esc(p.ab)+')':''}${p.v==null?'<br>No pitch tracking on this pitch: generic flight for that pitch type.':''}`;
   }
   el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!el.contains(b))return;
     if(b.classList.contains('gbo-rp-close')){onClose&&onClose();return;}
