@@ -128,6 +128,83 @@ def _vs(name, hand):
     return f"vs {name}" if name else (f"vs {hp}" if hp else "")
 
 
+
+_BASES_WORDS = {"000": "Bases empty", "100": "Runner on 1st", "010": "Runner on 2nd", "001": "Runner on 3rd",
+                "110": "1st & 2nd", "101": "1st & 3rd", "011": "2nd & 3rd", "111": "Bases loaded"}
+HARD_HIT_MPH = 95.0
+
+
+def _hitter_pitch_extras(db, p, r, hand):
+    """Dec 2026, Ryker: under the pitch picture, what the replay tiles above
+    don't already show -- batted ball (exit velo, launch angle, distance, bat
+    speed from SmartPark; spray and hard-hit) and the pitch / situation
+    (attack zone, run value, outs and runners, movement and spin, time to
+    plate). SmartPark fields read "—" until spring games are linked."""
+    import pitch_replay
+    import strike_zone
+    from field_location import classify_spray_direction, distance_from_plate
+    sp = pitch_replay._smartpark_by_gp(db, [p.game_pitch_id]).get(p.game_pitch_id)
+
+    def _num(v, fmt):
+        return fmt.format(float(v)) if v is not None else "—"
+
+    ev = getattr(sp, "exit_speed", None) if sp is not None else None
+    la = getattr(sp, "launch_angle", None) if sp is not None else None
+    dist = getattr(sp, "distance", None) if sp is not None else None
+    if dist is None and p.batted_ball_x is not None and p.batted_ball_y is not None:
+        dist = distance_from_plate(float(p.batted_ball_x), float(p.batted_ball_y))
+    bat = getattr(sp, "bat_speed", None) if sp is not None else None
+    spray = (classify_spray_direction(float(p.batted_ball_x), float(p.batted_ball_y), hand)
+             if p.batted_ball_x is not None and p.batted_ball_y is not None else None)
+    contact = p.pitch_outcome in ("In Play", "Foul")
+    batted = [
+        {"label": "Exit Velo", "value": _num(ev, "{:.1f} mph")},
+        {"label": "Launch Angle", "value": _num(la, "{:.0f}°")},
+        {"label": "Distance", "value": _num(dist, "{:.0f} ft")},
+        {"label": "Spray", "value": spray or "—"},
+        {"label": "Hard Hit", "value": ("Yes" if float(ev) >= HARD_HIT_MPH else "No") if ev is not None else "—"},
+        {"label": "Bat Speed", "value": _num(bat, "{:.1f} mph")},
+    ]
+    # pitch movement / spin / time to plate: Rapsodo, else SmartPark
+    trk = pitch_replay._tracking(r, sp)
+    ttp = None
+    if trk.get("v"):
+        ext = trk.get("ext") or 6.0
+        ttp = (60.5 - ext) / (float(trk["v"]) * 1.467 * 0.92)      # same ball-speed model as the replay
+    zone = strike_zone.classify_attack_zone(
+        float(p.actual_plate_x) if p.actual_plate_x is not None else None,
+        float(p.actual_plate_z) if p.actual_plate_z is not None else None)
+    rv = float(p.run_value) if p.run_value is not None else None
+    situation = [
+        {"label": "Attack Zone", "value": zone or "—"},
+        {"label": "Run Value", "value": f"{rv:+.2f} runs" if rv is not None else "—"},
+        {"label": "Outs / Runners", "value": (f"{p.outs_before} out · " if p.outs_before is not None else "")
+                                             + _BASES_WORDS.get(p.bases_before or "", "—")},
+        {"label": "Movement", "value": (f'{trk["ivb"]:.1f} IVB · {trk["hb"]:.1f} HB' if trk.get("ivb") is not None
+                                        and trk.get("hb") is not None else "—")},
+        {"label": "Spin", "value": f'{trk["spin"]:,.0f} rpm' if trk.get("spin") is not None else "—"},
+        {"label": "Time to Plate", "value": f"{ttp:.2f} s" if ttp is not None else "—"},
+    ]
+    note = ("Exit velo, launch angle and bat speed come from SmartPark (home games from spring 2027); "
+            "distance falls back to the charted spray spot. Hard hit = 95+ mph. Run value = how much this pitch "
+            "changed the expected runs for us (+ good for the hitter). Attack zone: Heart / Shadow / Chase / Waste. "
+            "Time to plate is estimated from velo and extension.")
+    # Dec 2026, Ryker: "put where the ball in play went" -- the charted spray
+    # spot on a field, same chart as the Batted Balls tab, just this ball.
+    field = None
+    if p.pitch_outcome == "In Play":
+        fig = all_bip_spray_chart([p], title=f"Where it went{(' -- ' + p.ab_outcome) if p.ab_outcome else ''}")
+        field = (ui.div(chart_helpers.fig_to_img(fig, width=420, height=380), style="text-align:center;margin-top:8px;")
+                 if fig is not None else ui.p("Ball in play, but where it landed wasn't charted.", class_="text-muted small"))
+    return ui.div(
+        ui.p(ui.strong("Batted ball" if contact else "Batted ball (no contact on this pitch)"), style="margin:12px 0 4px;"),
+        ui_helpers.render_kpi_cards(batted),
+        field,
+        ui.p(ui.strong("Pitch & situation"), style="margin:12px 0 4px;"),
+        ui_helpers.render_kpi_cards(situation),
+        ui.p(note, class_="text-muted small", style="margin-top:6px;"),
+    )
+
 @module.ui
 def hitter_game_report_ui():
     return ui.div(
@@ -859,6 +936,7 @@ def hitter_game_report_server(input, output, session, app_state):
                         ]),
                         ui.p(ui.strong("Location: "), location_words(p.actual_plate_x, p.actual_plate_z, hand), style="margin-top:10px;"),
                         ui.p(" · ".join(extra), class_="text-muted small") if extra else None,
+                        _hitter_pitch_extras(db, p, r, hand),
                     ),
                     col_widths=[5, 7],
                 ),
