@@ -676,6 +676,30 @@ def hitter_game_report_server(input, output, session, app_state):
                 return want
         return None
 
+    def _go_to_pitch(gid):
+        """Move the At-bat + Pitch detail pickers to this pitch (switching
+        at-bats when needed) -- shared by Prev/Next and the replay."""
+        db = get_session()
+        try:
+            pas = _plate_appearances(db)
+        finally:
+            db.close()
+        ab = next((a for a, pa in enumerate(pas, start=1) if any(str(gp.game_pitch_id) == gid for gp in pa)), None)
+        if ab is None or "ab_select" not in input:
+            return
+        if str(ab) != input.ab_select():
+            _pending_pitch.set(gid)
+            ui.update_select("ab_select", selected=str(ab))
+        elif "ab_pitch_select" in input and input.ab_pitch_select() != gid:
+            ui.update_select("ab_pitch_select", selected=gid)
+
+    @reactive.effect
+    @reactive.event(input.replay_pitch)
+    def _sync_from_replay():
+        gid = input.replay_pitch()
+        if gid:
+            _go_to_pitch(gid)
+
     def _step_ab_pitch(delta):
         if "ab_select" not in input or "ab_pitch_select" not in input:
             return
@@ -748,6 +772,7 @@ def hitter_game_report_server(input, output, session, app_state):
                 replay_block = pitch_replay.replay_ui(
                     pitch_replay.build_hitter_payload(db, game_ps, batter), start_id=p.game_pitch_id,
                     caption="Prev / Next step through every pitch he saw this game.",
+                    sync_input=session.ns("replay_pitch"),
                 ) if game_ps else None
             except Exception:  # noqa: BLE001
                 import sys as _sys, error_log as _el

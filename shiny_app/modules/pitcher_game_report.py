@@ -2631,6 +2631,57 @@ def pitcher_game_report_server(input, output, session, app_state):
         if j != i:
             ui.update_select("selected_pitch_id", selected=ids[j])
 
+    # Dec 2026, Ryker: one selected pitch across every pitch view on the
+    # At-Bats tab -- the Pitch detail picker, the At-Bat by At-Bat picker
+    # and the replay's own Prev/Next all follow each other.
+    def _ab_of_pitch(gid):
+        """(at-bat number, first game_pitch_id of that at-bat) for a pitch,
+        numbered like at_bat_section's picker; (None, None) if not found."""
+        db, pas = _pitcher_pas()
+        try:
+            for k, pa in enumerate(pas, start=1):
+                ids = [str(gp.game_pitch_id) for gp in pa]
+                if gid in ids:
+                    return k, ids
+            return None, None
+        finally:
+            if db is not None:
+                db.close()
+
+    @reactive.effect
+    @reactive.event(input.replay_pitch)
+    def _sync_from_replay():
+        gid = input.replay_pitch()
+        if gid and "selected_pitch_id" in input and gid != input.selected_pitch_id():
+            ui.update_select("selected_pitch_id", selected=gid)
+
+    @reactive.effect
+    @reactive.event(input.selected_pitch_id)
+    def _sync_ab_from_pitch():
+        gid = input.selected_pitch_id()
+        if not gid or "pab_select" not in input:
+            return
+        k, _ids = _ab_of_pitch(gid)
+        if k is not None and str(k) != input.pab_select():
+            ui.update_select("pab_select", selected=str(k))
+
+    @reactive.effect
+    @reactive.event(input.pab_select)
+    def _sync_pitch_from_ab():
+        if "selected_pitch_id" not in input:
+            return
+        db, pas = _pitcher_pas()
+        try:
+            k = int(input.pab_select())
+            ids = [str(gp.game_pitch_id) for gp in pas[k - 1]] if 1 <= k <= len(pas) else []
+        except (TypeError, ValueError):
+            ids = []
+        finally:
+            if db is not None:
+                db.close()
+        if ids and input.selected_pitch_id() not in ids:   # already on a pitch in this at-bat: leave it
+            ui.update_select("selected_pitch_id", selected=ids[0])
+
     @reactive.effect
     @reactive.event(input.pbp_next)
     def _pbp_next():
@@ -2819,6 +2870,7 @@ def pitcher_game_report_server(input, output, session, app_state):
                 replay_block = pitch_replay.replay_ui(
                     pitch_replay.build_payload(db, own_pitches, pitcher), start_id=p.game_pitch_id,
                     caption="Prev / Next step through his whole outing in order.",
+                    sync_input=session.ns("replay_pitch"),
                 )
             except Exception:  # noqa: BLE001
                 import sys as _sys, error_log as _el

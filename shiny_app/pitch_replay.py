@@ -265,14 +265,18 @@ def _json_script(dom_id, payload):
     return ui.tags.script(ui.HTML(txt), type="application/json", id=dom_id)
 
 
-def replay_ui(payload, start_id=None, caption=None):
-    """Inline replay (Game Breakdown). Prev/Next walk payload['pitches']."""
+def replay_ui(payload, start_id=None, caption=None, sync_input=None):
+    """Inline replay (Game Breakdown). Prev/Next walk payload['pitches'].
+    sync_input: a (namespaced) Shiny input id -- when given, Prev/Next in
+    the replay send the new game_pitch_id there so the page can move its
+    own pitch pickers to match (Dec 2026, Ryker: one selected pitch across
+    every pitch view)."""
     if not payload or not payload.get("pitches"):
         return ui.p("No pitches to replay.", class_="text-muted small")
     dom = "gbo-rp-" + uuid.uuid4().hex[:10]
     return ui.div(
         _json_script(dom + "-data", payload),
-        ui.div(id=dom, class_="gbo-rp", **{"data-start": str(start_id or "")}),
+        ui.div(id=dom, class_="gbo-rp", **{"data-start": str(start_id or ""), "data-sync": sync_input or ""}),
         ui.p(caption, class_="text-muted small") if caption else None,
         ui.tags.script(f"window.gboReplay && gboReplay.mount('{dom}');"),
     )
@@ -542,7 +546,7 @@ function Zone(cv){
 }
 
 const PHASES=['Set','Leg lift','Stride','Foot strike','Release','Follow','Result'];
-function build(el,P,list,startIdx,onClose){
+function build(el,P,list,startIdx,onClose,onPick){
   el.innerHTML=`${onClose?'<button class="gbo-rp-close" type="button">Close</button>':''}
   <div class="gbo-rp-grid">
    <div class="gbo-rp-card"><div class="gbo-rp-view">From behind the mound</div><div class="gbo-rp-phase">Set</div>
@@ -569,8 +573,8 @@ function build(el,P,list,startIdx,onClose){
   const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idx=clamp(startIdx,0,list.length-1), playing=!reduce, speed=.5, t0=performance.now(), tPause=reduce?CYCLE-.2:0, view='pitcher';
   const curT=()=>playing?((performance.now()-t0)/1000*speed)%CYCLE:tPause;
-  function show(i){
-    idx=(i+list.length)%list.length; const p=list[idx]; prep(P,p); t0=performance.now(); if(!playing) tPause=reduce?CYCLE-.2:0;
+  function show(i,user){
+    idx=(i+list.length)%list.length; if(user&&onPick) onPick(list[idx].id); const p=list[idx]; prep(P,p); t0=performance.now(); if(!playing) tPause=reduce?CYCLE-.2:0;
     const sameGame=list.every(q=>q.date===list[0].date);
     $('.gbo-rp-cnt').textContent=(p.abn&&sameGame?`AB ${p.abn} · Pitch ${p.abk}`:`Pitch ${p.pa||p.abk||idx+1}`)+(p.b!=null?` (${p.b}-${p.s})`:'')+` · ${idx+1} of ${list.length}`;
     const tiles=[['Velo',num(p.v,1),'mph'],['Release ht',num(p.rh,2),'ft'],['Release side',p.rs==null?null:num(Math.abs(p.rs),2),'ft'],['Extension',num(p.ext,2),'ft'],
@@ -585,7 +589,7 @@ function build(el,P,list,startIdx,onClose){
   el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!el.contains(b))return;
     if(b.classList.contains('gbo-rp-close')){onClose&&onClose();return;}
     if(b.dataset.a==='play'){if(playing){tPause=curT();playing=false;b.textContent='Play';b.classList.remove('on');}else{t0=performance.now()-tPause*1000/speed;playing=true;b.textContent='Pause';b.classList.add('on');}}
-    else if(b.dataset.a==='prev') show(idx-1); else if(b.dataset.a==='next') show(idx+1);
+    else if(b.dataset.a==='prev') show(idx-1,true); else if(b.dataset.a==='next') show(idx+1,true);
     else if(b.dataset.s){const tn=curT();speed=+b.dataset.s;t0=performance.now()-tn*1000/speed;tPause=tn;el.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));}
     else if(b.dataset.v){view=b.dataset.v;el.querySelectorAll('[data-v]').forEach(x=>x.classList.toggle('on',x===b));}
   });
@@ -602,7 +606,8 @@ function build(el,P,list,startIdx,onClose){
 function readData(id){const s=document.getElementById(id+'-data');if(!s)return null;try{return JSON.parse(s.textContent);}catch(e){return null;}}
 function mount(id){
   const el=document.getElementById(id); if(!el||el.dataset.mounted) return; const P=readData(id); if(!P||!P.pitches.length) return;
-  el.dataset.mounted='1'; const sid=el.dataset.start; let i=P.pitches.findIndex(p=>String(p.id)===sid); build(el,P,P.pitches,i<0?0:i,null);
+  el.dataset.mounted='1'; const sid=el.dataset.start, sync=el.dataset.sync; let i=P.pitches.findIndex(p=>String(p.id)===sid);
+  build(el,P,P.pitches,i<0?0:i,null,sync?(id=>{if(window.Shiny&&Shiny.setInputValue)Shiny.setInputValue(sync,String(id),{priority:'event'});}):null);
 }
 function openModal(P,list,i){
   const ov=document.createElement('div');ov.className='gbo-rp-modal';ov.innerHTML='<div class="gbo-rp-modal-in"><div class="gbo-rp"></div></div>';
