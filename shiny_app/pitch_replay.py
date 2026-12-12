@@ -427,7 +427,9 @@ PITCH_REPLAY_CSS = r"""
 .gbo-rp canvas{display:block;width:100%;height:auto}
 .gbo-rp-phase{position:absolute;left:16px;top:12px;font-weight:800;font-size:1.05rem;letter-spacing:.05em;text-transform:uppercase;text-shadow:0 1px 6px #000}
 .gbo-rp-view{position:absolute;right:14px;top:12px;font-size:.68rem;color:#a8a294;letter-spacing:.06em;text-transform:uppercase}
-.gbo-rp-tl{display:flex;gap:4px;margin:6px 2px 0}.gbo-rp-tl div{flex:1;height:4px;border-radius:2px;background:#2e2a28}.gbo-rp-tl div.on{background:#e0525e}
+.gbo-rp-tl{display:flex;gap:4px;margin:6px 2px 0;position:relative}.gbo-rp-tl div{flex:1;height:4px;border-radius:2px;background:#2e2a28}.gbo-rp-tl div.on{background:#e0525e}
+.gbo-rp-tl i.gbo-rp-rel{position:absolute;top:-4px;width:2px;height:12px;margin-left:-1px;background:#FFFDE5;border-radius:1px}
+.gbo-rp-tl b.gbo-rp-rell{position:absolute;top:-17px;transform:translateX(-50%);font-size:.55rem;font-weight:600;color:#FFFDE5;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap}
 .gbo-rp-tll{display:flex;gap:4px;margin:3px 2px 0}.gbo-rp-tll span{flex:1;font-size:.6rem;color:#a8a294;text-transform:uppercase;text-align:center}
 .gbo-rp-bar{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
 .gbo-rp button{background:#1d1b1a;color:#FFFDE5;border:1px solid #3a3532;border-radius:8px;padding:6px 10px;font-size:.8rem;cursor:pointer;min-height:36px}
@@ -671,13 +673,31 @@ function Zone(cv){
 }
 
 const PHASES=['Set','Leg lift','Stride','Foot strike','Release','Follow','Result'];
+// Hitter Game Breakdown (Dec 2026, Ryker): the timeline follows the HITTER, with
+// a tick at the pitcher's release so his timing reads against the pitch.
+// Illustrated tempo for now (matches the hitter keyframes in prep()); switch to his
+// real AWRE frames (load start, leg lift, foot down, swing start) once the hitter
+// timing model tags them. The 5th phase is what he did on that pitch.
+const H_PHASES=['Stance','Load','Leg lift','Foot down','Swing / Take','Result'];
+function hitDecisionLabel(o){
+  if(o&&/check/i.test(o)) return 'Check swing';
+  if(o==='Swing and Miss') return 'Swing';
+  if(o==='Foul'||o==='In Play') return 'Contact';
+  if(o==='HBP') return 'No swing';
+  return o?'Take':'Swing / Take';
+}
+// phase start times (s) for one pitch; the last entry is when the ball reaches the plate
+function hitPhaseTimes(p){const Ta=p._ta;return [0,1.25,1.36,1.62,Ta-.13,Ta];}
+function hitPhaseIdx(p,t){const T=hitPhaseTimes(p);let i=0;for(let k=0;k<T.length;k++) if(t>=T[k]-.02) i=k;return i;}
+// where release (REL_T) sits on the evenly split timeline, as a % of its width
+function hitReleasePct(p){const T=hitPhaseTimes(p),n=T.length;for(let k=0;k<n-1;k++) if(REL_T>=T[k]&&REL_T<T[k+1]) return (k+(REL_T-T[k])/(T[k+1]-T[k]))/n*100;return null;}
 function build(el,P,list,startIdx,onClose,onPick){
   el.innerHTML=`${onClose?'<button class="gbo-rp-close" type="button">Close</button>':''}
   <div class="gbo-rp-grid">
-   <div class="gbo-rp-card"><div class="gbo-rp-view">From behind the mound</div><div class="gbo-rp-phase">Set</div>
+   <div class="gbo-rp-card"><div class="gbo-rp-view">From behind the mound</div><div class="gbo-rp-phase">${HIT(P)?'Stance':'Set'}</div>
      <canvas width="1200" height="760"></canvas>
-     <div class="gbo-rp-tl">${PHASES.map(()=>'<div></div>').join('')}</div>
-     <div class="gbo-rp-tll">${PHASES.map(x=>`<span>${x}</span>`).join('')}</div>
+     <div class="gbo-rp-tl">${(HIT(P)?H_PHASES:PHASES).map(()=>'<div></div>').join('')}${HIT(P)?'<i class="gbo-rp-rel"></i><b class="gbo-rp-rell">Release</b>':''}</div>
+     <div class="gbo-rp-tll">${(HIT(P)?H_PHASES:PHASES).map(x=>`<span>${x}</span>`).join('')}</div>
      <div class="gbo-rp-bar"><button type="button" class="on" data-a="play">Pause</button><button type="button" data-a="prev">Prev pitch</button><button type="button" data-a="next">Next pitch</button>
        <span class="gbo-rp-cnt"></span><div class="gbo-rp-sp">${[.25,.5,1].map(s=>`<button type="button" data-s="${s}" class="${s===.5?'on':''}">${s}x</button>`).join('')}</div></div>
    </div>
@@ -692,7 +712,7 @@ function build(el,P,list,startIdx,onClose,onPick){
    </div>
   </div>
   <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
-  <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
+  <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated, and so is the timeline's tempo (Stance through Swing / Take), not his measured timing yet. The tick marks the pitcher's release.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
   const cvs=el.querySelectorAll('canvas'), drawS=Scene(cvs[0]), drawZ=Zone(cvs[1]);
   const $=s=>el.querySelector(s), phaseEl=$('.gbo-rp-phase'), tl=[...el.querySelectorAll('.gbo-rp-tl div')];
   const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -706,6 +726,9 @@ function build(el,P,list,startIdx,onClose,onPick){
       ['IVB',num(p.ivb,1),'in'],['HB',num(p.hb,1),'in'],['Spin',p.spin==null?null:Math.round(p.spin).toLocaleString(),'rpm'],[p.vaa!=null?'VAA':'VAA (calc)',p.vaa!=null?num(p.vaa,1):(p.v!=null?num(p._fl.vaa,1):null),'°']];
     if(HIT(P)&&p.ht){$('.gbo-rp-stats').innerHTML=p.ht.map(([l,v,sub,tone])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${esc(l)}</div><div class="v" style="${tone==='good'?'color:#8fd18b':tone==='bad'?'color:#e0525e':''}">${esc(v)}</div><div class="gbo-rp-sub">${esc(sub||'')}</div></div>`).join('');}
     else $('.gbo-rp-stats').innerHTML=tiles.map(([l,v,u])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${l}</div><div class="v">${v==null?'—':esc(v)+`<small>${u}</small>`}</div></div>`).join('');
+    if(HIT(P)){const lab=el.querySelectorAll('.gbo-rp-tll span');if(lab[4]) lab[4].textContent=hitDecisionLabel(p.out);
+      const rp=hitReleasePct(p),tick=$('.gbo-rp-rel'),tl2=$('.gbo-rp-rell');
+      [tick,tl2].forEach(x=>{if(x){x.style.display=rp==null?'none':'';if(rp!=null)x.style.left=rp+'%';}});}
     if(HIT(P)){$('[data-k=inz]').textContent=p.inz==null?'—':(p.inz?'Yes':'No');$('[data-k=dec]').textContent=p.dec||'—';}
     else{$('[data-k=miss]').innerHTML=p.miss==null?'—':(p.miss<.05?'In the box':`${p.miss}<small>in</small>`);
       $('[data-k=hit]').textContent=p.hit==null?'—':(p.hit?'Yes':'No');}
@@ -723,8 +746,12 @@ function build(el,P,list,startIdx,onClose,onPick){
   (function frame(){
     if(!el.isConnected) return;
     const p=list[idx], t=curT(); drawS(P,p,t); drawZ(P,p,t,view);
-    const atPlate=t>=REL_T+p._fl.T, pi=atPlate?6:Math.max(0,KF.reduce((a,k,i)=>t>=k.t-.02?i:a,0));
-    phaseEl.textContent=atPlate?(RESULT_TXT[p.out]||p.out||'At the plate'):KF[pi].name;
+    const atPlate=t>=REL_T+p._fl.T;
+    let pi;
+    if(HIT(P)){pi=atPlate?H_PHASES.length-1:Math.min(hitPhaseIdx(p,t),H_PHASES.length-2);
+      phaseEl.textContent=atPlate?(RESULT_TXT[p.out]||p.out||'At the plate'):(pi===4?hitDecisionLabel(p.out):H_PHASES[pi]);}
+    else{pi=atPlate?6:Math.max(0,KF.reduce((a,k,i)=>t>=k.t-.02?i:a,0));
+      phaseEl.textContent=atPlate?(RESULT_TXT[p.out]||p.out||'At the plate'):KF[pi].name;}
     tl.forEach((d,i)=>d.classList.toggle('on',i<=pi));
     requestAnimationFrame(frame);
   })();
