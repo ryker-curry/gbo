@@ -119,6 +119,39 @@ def _batter_names(db, pitches):
     return out
 
 
+def _smartpark_by_gp(db, ids):
+    """{game_pitch_id: SmartParkPitch} for the linked SmartPark rows (spring
+    2027 on). Empty when nothing is linked yet or the table isn't there."""
+    if not ids:
+        return {}
+    try:
+        from models import SmartParkPitch
+        return {s.game_pitch_id: s for s in db.query(SmartParkPitch).filter(SmartParkPitch.game_pitch_id.in_(ids)).all()}
+    except Exception:  # noqa: BLE001 -- the replay must still work without SmartPark
+        db.rollback()
+        return {}
+
+
+def _tracking(r, sp):
+    """Pitch-tracking numbers for the replay: Rapsodo when it read the pitch,
+    else SmartPark (spring 2027; covers opponents at home games). SmartPark's
+    TrackMan-style horizontal break is catcher's view (+ = 1B side), so it's
+    flipped to the pitcher's view the replay draws in (same default
+    analytics/opponent_pitcher_report.detect_signs assumes)."""
+    if r is not None:
+        ext = _f(getattr(r, "release_extension", None))
+        return {"v": _f(r.velocity, 1), "rh": _f(r.release_height), "rs": _f(r.release_side),
+                "ext": ext if ext else None,          # Rapsodo writes 0 when it didn't read extension
+                "ivb": _f(r.vb_trajectory, 1), "hb": _f(r.hb_trajectory, 1),
+                "spin": _f(r.total_spin, 0), "vaa": _f(getattr(r, "vertical_approach_angle", None), 1), "src": "Rapsodo"}
+    if sp is not None and sp.rel_speed is not None:
+        hb = _f(sp.horz_break, 1)
+        return {"v": _f(sp.rel_speed, 1), "rh": _f(sp.rel_height), "rs": _f(sp.rel_side), "ext": _f(sp.extension) or None,
+                "ivb": _f(sp.induced_vert_break, 1), "hb": (-hb if hb is not None else None),
+                "spin": _f(sp.spin_rate, 0), "vaa": _f(sp.vert_appr_angle, 1), "src": "SmartPark"}
+    return {"v": None, "rh": None, "rs": None, "ext": None, "ivb": None, "hb": None, "spin": None, "vaa": None, "src": None}
+
+
 def build_payload(db, pitches, pitcher):
     """The replay's data for a list of GamePitch rows (already filtered
     to one pitcher and sorted the way Prev/Next should walk them).
@@ -126,6 +159,7 @@ def build_payload(db, pitches, pitcher):
     pitches = [p for p in pitches if p is not None]
     ids = [p.game_pitch_id for p in pitches]
     rap = profile_queries.rapsodo_by_game_pitch_id(db, ids)
+    smart = _smartpark_by_gp(db, ids)
     hands = get_batter_hands(db, pitches) if pitches else {}
     names = _batter_names(db, pitches) if pitches else {}
     game_ids = {p.game_id for p in pitches}
@@ -148,9 +182,12 @@ def build_payload(db, pitches, pitcher):
         r = rap.get(p.game_pitch_id)
         label = p.pitch_type.type_name if p.pitch_type is not None else "Unspecified"
         ix, iz = _f(p.intended_plate_x, 3), _f(p.intended_plate_z, 3)
+        sp = smart.get(p.game_pitch_id)
         ax, az = _f(p.actual_plate_x, 3), _f(p.actual_plate_z, 3)
+        if (ax is None or az is None) and sp is not None and sp.plate_x_ft is not None and sp.plate_z_ft is not None:
+            ax, az = _f(sp.plate_x_ft, 3), _f(sp.plate_z_ft, 3)
         box, miss, hit, near = _call_box_and_miss(ix, iz, ax, az)
-        ext = _f(getattr(r, "release_extension", None)) if r is not None else None
+        trk = _tracking(r, sp)
         rows.append({
             "id": p.game_pitch_id, "n": n, "abn": ab_no, "abk": ab_k, "date": dates.get(p.game_id), "inn": p.inning,
             "pa": p.pa_pitch_number,
@@ -160,15 +197,14 @@ def build_payload(db, pitches, pitcher):
             "pt": label, "col": color_for_pitch_label(label),
             "out": p.pitch_outcome, "ab": p.ab_outcome if (p.ends_plate_appearance and p.ab_outcome) else None,
             "ix": ix, "iz": iz, "cb": box, "ax": ax, "az": az, "miss": miss, "hit": hit, "mp": near,
-            "v": _f(getattr(r, "velocity", None), 1) if r is not None else None,
-            "rh": _f(getattr(r, "release_height", None)) if r is not None else None,
-            "rs": _f(getattr(r, "release_side", None)) if r is not None else None,
-            "ext": ext if ext else None,          # Rapsodo writes 0 when it didn't read extension
-            "ivb": _f(getattr(r, "vb_trajectory", None), 1) if r is not None else None,
-            "hb": _f(getattr(r, "hb_trajectory", None), 1) if r is not None else None,
-            "spin": _f(getattr(r, "total_spin", None), 0) if r is not None else None,
-            "vaa": _f(getattr(r, "vertical_approach_angle", None), 1) if r is not None else None,
+            **trk,
             "bbx": _f(p.batted_ball_x, 1), "bby": _f(p.batted_ball_y, 1), "bbt": p.batted_ball_type,
+            "cq": p.contact_quality,
+            # batted ball from SmartPark (spring 2027): ready now, empty until it's tracked
+            "ev": _f(getattr(sp, "exit_speed", None), 1) if sp is not None else None,
+            "la": _f(getattr(sp, "launch_angle", None), 0) if sp is not None else None,
+            "dist": _f(getattr(sp, "distance", None), 0) if sp is not None else None,
+            "bat": _f(getattr(sp, "bat_speed", None), 1) if sp is not None else None,
         })
     return {
         "pitcher": {
@@ -236,6 +272,85 @@ def _decision(outcome, in_zone):
     return ("Good take", True) if not in_zone else ("In-zone take", False)
 
 
+_SHORT = {"4-Seam Fastball": "Fastball", "2-Seam Fastball": "Sinker"}
+
+
+def _short_where(words):
+    """'Ball -- down and away' -> 'down and away'."""
+    return words.split(" -- ", 1)[-1] if words and " -- " in words else (words or "--")
+
+
+def _usual_rates(db, batter):
+    """{pitch_type: {"chase": (swings, chances), "zswing": (swings, chances)}}
+    over every charted game pitch this hitter has seen -- his usual on each
+    pitch type, out of the zone (chase) and in it (zone swing). Same zone
+    and swing rules as plate_discipline.py."""
+    from game_stats import get_batting_pitches
+    out = {}
+    if batter is None:
+        return out
+    for p in get_batting_pitches(db, batter.player_id):
+        if p.actual_plate_x is None or p.actual_plate_z is None or p.pitch_outcome is None:
+            continue
+        t = p.pitch_type.type_name if p.pitch_type is not None else "Unspecified"
+        key = "zswing" if strike_zone.is_in_zone(float(p.actual_plate_x), float(p.actual_plate_z)) else "chase"
+        d = out.setdefault(t, {"chase": [0, 0], "zswing": [0, 0]})
+        d[key][1] += 1
+        if p.pitch_outcome in _SWINGS:
+            d[key][0] += 1
+    return out
+
+
+def _hitter_tiles(row, prev_row, usual):
+    """The six hitter tiles (Dec 2026, Ryker): Pitch, Location, Decision,
+    His usual, Previous pitch, Contact. Each is [label, main, sub, tone]
+    (tone: 'good' / 'bad' / None colours Decision)."""
+    from sample_rules import MIN_RATE_CHANCES
+    pt = _SHORT.get(row["pt"], row["pt"])
+    velo = f'{row["v"]:.1f} mph' if row.get("v") is not None else "velo not tracked"
+    where = row.get("where") or "Not located"
+    tiles = [
+        ["Pitch", pt, velo, None],
+        ["Location", _short_where(where).capitalize() if where != "Not located" else "Not located",
+         ("In the zone" if row.get("inz") else "Out of the zone") if row.get("inz") is not None else "", None],
+        ["Decision", row.get("dec") or "—", row.get("out") or "",
+         "good" if row.get("decGood") else ("bad" if row.get("decGood") is False else None)],
+    ]
+    # his usual on this pitch type, for the side of the zone this pitch was on
+    u = usual.get(row["pt"])
+    if row.get("inz") is None or u is None:
+        tiles.append(["His usual", "—", "Needs a located pitch", None])
+    else:
+        key = "zswing" if row["inz"] else "chase"
+        sw, n = u[key]
+        verb = "Swings at" if row["inz"] else "Chases"
+        where_txt = "in the zone" if row["inz"] else "out of the zone"
+        if n < MIN_RATE_CHANCES:
+            tiles.append(["His usual", "—", f"{n} {pt.lower()}{'' if n == 1 else 's'} {where_txt} so far", None])
+        else:
+            tiles.append(["His usual", f"{round(100 * sw / n)}%", f"{verb} {pt.lower()}s {where_txt} ({n})", None])
+    # previous pitch in this at-bat
+    if prev_row is None:
+        tiles.append(["Previous pitch", "First pitch", "of the at-bat", None])
+    else:
+        ppt = _SHORT.get(prev_row["pt"], prev_row["pt"])
+        tiles.append(["Previous pitch", ppt, f'{_short_where(prev_row.get("where"))} — {prev_row.get("out") or "—"}', None])
+    # contact: exit velo / launch angle when SmartPark tracked it, else what was charted
+    if row.get("ev") is not None or row.get("la") is not None:
+        main = " · ".join(x for x in [f'{row["ev"]:.1f} mph' if row.get("ev") is not None else None,
+                                       f'{row["la"]:.0f}°' if row.get("la") is not None else None] if x)
+        sub = " · ".join(x for x in [f'{row["dist"]:.0f} ft' if row.get("dist") is not None else None,
+                                      row.get("bbt")] if x) or "exit velo · launch angle"
+        tiles.append(["Contact", main, sub, None])
+    elif row.get("out") in ("In Play", "Foul"):
+        tiles.append(["Contact", row.get("cq") or row.get("bbt") or row["out"],
+                      " · ".join(x for x in [row.get("bbt") if row.get("cq") else None,
+                                             "exit velo / launch angle once SmartPark tracks it"] if x), None])
+    else:
+        tiles.append(["Contact", "No contact", "", None])
+    return tiles
+
+
 def build_hitter_payload(db, pitches, batter):
     """Hitter version (Dec 2026, Ryker: Hitter Game Breakdown): pitches one
     of our hitters saw, in order. Same drawing; each pitch carries its own
@@ -252,8 +367,15 @@ def build_hitter_payload(db, pitches, batter):
         inz = strike_zone.is_in_zone(row["ax"], row["az"]) if row["ax"] is not None and row["az"] is not None else None
         row["inz"] = inz
         row["dec"], row["decGood"] = _decision(by_id[row["id"]].pitch_outcome, inz)
+        row["where"] = strike_zone.location_words(row["ax"], row["az"], row["bh"])
         for k in ("cb", "miss", "hit", "mp"):     # the pitcher's call isn't part of a hitter's replay
             row[k] = None
+    usual = _usual_rates(db, batter)
+    prev = None
+    for row in base["pitches"]:
+        same_ab = prev is not None and prev["abn"] == row["abn"] and prev["date"] == row["date"]
+        row["ht"] = _hitter_tiles(row, prev if same_ab else None, usual)
+        prev = row
     base["mode"] = "hitter"
     base["batter"] = {"name": f"{batter.first_name} {batter.last_name}" if batter is not None else "",
                       "bats": batter.bats if batter is not None else None}
@@ -325,6 +447,9 @@ PITCH_REPLAY_CSS = r"""
 .gbo-rp-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
 @media(max-width:520px){.gbo-rp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gbo-rp-view{display:none}}
 .gbo-rp-note{font-size:.7rem;color:#8d877b;margin-top:6px}
+.gbo-rp-sub{font-size:.72rem;color:#a8a294;margin-top:2px;line-height:1.3}
+.gbo-rp-stats.h6{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:520px){.gbo-rp-stats.h6{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .gbo-rpk{background:#161514;border:1px solid var(--gbo-border,#2e2a28);border-radius:12px;padding:10px;color:#FFFDE5}
 .gbo-rpk-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
 .gbo-rpk-chips button{background:#1d1b1a;color:#FFFDE5;border:1px solid #3a3532;border-radius:999px;padding:5px 12px;font-size:.78rem;cursor:pointer;min-height:34px}
@@ -566,8 +691,8 @@ function build(el,P,list,startIdx,onClose,onPick){
      <div class="gbo-rp-note">${HIT(P)?'In the zone = GBO strike zone (17 in wide, 1.5 to 3.5 ft). Chase = swung at a pitch outside it; in-zone take = took a pitch inside it.':"Hit the spot = in the called box or within 6 in (Zone Execution rule). The mitt marks the call; the catcher's actual setup isn't tracked."}</div>
    </div>
   </div>
-  <div class="gbo-rp-stats"></div>
-  <div class="gbo-rp-note">Release, velo, movement and spin from Rapsodo; ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated.</div>`;
+  <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
+  <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
   const cvs=el.querySelectorAll('canvas'), drawS=Scene(cvs[0]), drawZ=Zone(cvs[1]);
   const $=s=>el.querySelector(s), phaseEl=$('.gbo-rp-phase'), tl=[...el.querySelectorAll('.gbo-rp-tl div')];
   const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -579,12 +704,13 @@ function build(el,P,list,startIdx,onClose,onPick){
     $('.gbo-rp-cnt').textContent=(p.abn&&sameGame?`AB ${p.abn} · Pitch ${p.abk}`:`Pitch ${p.pa||p.abk||idx+1}`)+(p.b!=null?` (${p.b}-${p.s})`:'')+` · ${idx+1} of ${list.length}`;
     const tiles=[['Velo',num(p.v,1),'mph'],['Release ht',num(p.rh,2),'ft'],['Release side',p.rs==null?null:num(Math.abs(p.rs),2),'ft'],['Extension',num(p.ext,2),'ft'],
       ['IVB',num(p.ivb,1),'in'],['HB',num(p.hb,1),'in'],['Spin',p.spin==null?null:Math.round(p.spin).toLocaleString(),'rpm'],[p.vaa!=null?'VAA':'VAA (calc)',p.vaa!=null?num(p.vaa,1):(p.v!=null?num(p._fl.vaa,1):null),'°']];
-    $('.gbo-rp-stats').innerHTML=tiles.map(([l,v,u])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${l}</div><div class="v">${v==null?'—':esc(v)+`<small>${u}</small>`}</div></div>`).join('');
+    if(HIT(P)&&p.ht){$('.gbo-rp-stats').innerHTML=p.ht.map(([l,v,sub,tone])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${esc(l)}</div><div class="v" style="${tone==='good'?'color:#8fd18b':tone==='bad'?'color:#e0525e':''}">${esc(v)}</div><div class="gbo-rp-sub">${esc(sub||'')}</div></div>`).join('');}
+    else $('.gbo-rp-stats').innerHTML=tiles.map(([l,v,u])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${l}</div><div class="v">${v==null?'—':esc(v)+`<small>${u}</small>`}</div></div>`).join('');
     if(HIT(P)){$('[data-k=inz]').textContent=p.inz==null?'—':(p.inz?'Yes':'No');$('[data-k=dec]').textContent=p.dec||'—';}
     else{$('[data-k=miss]').innerHTML=p.miss==null?'—':(p.miss<.05?'In the box':`${p.miss}<small>in</small>`);
       $('[data-k=hit]').textContent=p.hit==null?'—':(p.hit?'Yes':'No');}
     const side=p.bh?`${p.bh}HH`:'hitter', who=HIT(P)?(p.pn?`${esc(p.pn)} (${PT(P,p).throws}HP)`:`${PT(P,p).throws}HP`):(p.bn?`${esc(p.bn)} (${side})`:side);
-    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>${HIT(P)?'Pitcher: ':'vs '}${who} · <b>${esc(p.out||'—')}</b>${p.ab?' ('+esc(p.ab)+')':''}${p.v==null?'<br>No pitch tracking on this pitch: generic flight for that pitch type.':''}`;
+    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>${HIT(P)?'Pitcher: ':'vs '}${who} · <b>${esc(p.out||'—')}</b>${p.ab?' ('+esc(p.ab)+')':''}${p.v==null?'<br>No pitch tracking on this pitch: generic flight for that pitch type.':(p.src==='SmartPark'?'<br>Tracking: SmartPark.':'')}`;
   }
   el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!el.contains(b))return;
     if(b.classList.contains('gbo-rp-close')){onClose&&onClose();return;}
