@@ -51,6 +51,7 @@ from modules.hitter_tracking import _compute_zone_scores, _build_zone_heatmap_fi
 
 from strike_zone import location_words  # noqa: F401 (moved to strike_zone, Oct 2026; shared with Pitcher Game Breakdown)
 import ui_helpers
+import game_filters
 import pitch_replay
 import play_race_panel
 from analytics import play_race
@@ -239,6 +240,27 @@ def hitter_game_report_server(input, output, session, app_state):
         player = db.query(Player).filter(Player.player_id == me.player_id).first()
         return player if (player is not None and not player.is_pitcher) else None
 
+    # Dec 2026, Ryker: Savant-style filter bar (game_filters.py) -- Season,
+    # Opponent, Hitter and Game, each narrowing the next, with a summary line
+    # and Clear filters. Only games where one of our hitters actually batted.
+    _gf_default = reactive.value("__all__")
+
+    def _gf_ids(db):
+        """(all offered game ids, {player_id: game ids} or None for a Player login)."""
+        if app_state.role_name() == "Player":
+            me = _my_hitter(db)
+            if me is None:
+                return None, None
+            return game_filters.player_games(db, "hit").get(me.player_id, set()), None
+        by_player = game_filters.player_games(db, "hit")
+        return set().union(*by_player.values()) if by_player else set(), by_player
+
+    def _gf_state():
+        season = input.hgr_season() if "hgr_season" in input else "__all__"
+        scope = input.hgr_scope() if "hgr_scope" in input else "all"
+        player = input.hgr_player() if "hgr_player" in input else "__all__"
+        return season, scope, player
+
     @render.ui
     def game_picker():
         if not app_state.is_authenticated():
@@ -246,45 +268,86 @@ def hitter_game_report_server(input, output, session, app_state):
         role = app_state.role_name()
         if role not in ALLOWED_ROLES:
             return ui.p("You don't have access to this page.", class_="text-danger")
-
         db = get_session()
         try:
-            if role == "Player":
-                me = _my_hitter(db)
-                if me is None:
-                    return ui.p("You don't have access to this page.", class_="text-danger")
-                # Union our_player_id (normal games, batting for our
-                # own team) with opponent_our_player_id (intrasquad games
-                # only -- this player batted while lined up as the "other
-                # squad," still one of our own roster) so intrasquad games
-                # aren't dropped from a player's own game list. Mirrors
-                # pitcher_game_report.py's pitcher_picker() union.
-                own_game_ids_batting = {
-                    gid for (gid,) in db.query(GamePitch.game_id)
-                    .filter(GamePitch.our_player_id == me.player_id, GamePitch.is_our_team_batting.is_(True))
-                    .distinct().all()
-                }
-                own_game_ids_intrasquad = {
-                    gid for (gid,) in db.query(GamePitch.game_id)
-                    .filter(GamePitch.opponent_our_player_id == me.player_id, GamePitch.is_our_team_batting.is_(False))
-                    .distinct().all()
-                }
-                own_game_ids = own_game_ids_batting | own_game_ids_intrasquad
-                if not own_game_ids:
-                    return ui_helpers.empty_state("No games recorded for you as a batter yet.")
-                games = (
-                    db.query(Game).options(joinedload(Game.opponent_team))
-                    .filter(Game.game_id.in_(own_game_ids))
-                    .order_by(Game.game_date.desc()).all()
-                )
-            else:
-                games = db.query(Game).options(joinedload(Game.opponent_team)).order_by(Game.game_date.desc()).all()
-            if not games:
-                return ui_helpers.empty_state("No games tracked yet. Start one on Game Tracking first.")
-            choices = {str(g.game_id): _game_label(g) for g in games}
-            return ui.input_select("game_select", "Game", choices=choices, selected=_dl.take("game_id", choices))
+            ids, by_player = _gf_ids(db)
+            if ids is None:
+                return ui.p("You don't have access to this page.", class_="text-danger")
+            if not ids:
+                return ui_helpers.empty_state("No games recorded for you as a batter yet." if role == "Player" else "No games with our hitters charted yet. Start one on Game Tracking first.")
+            ch, default = game_filters.season_choices(db, ids, want_game_id=_dl.peek("game_id"))
         finally:
             db.close()
+        _gf_default.set(default)
+        return game_filters.bar("hgr", ch, default, show_player=(role != "Player"), player_label="Hitter")
+
+    @render.ui
+    def hgr_player_ui():
+        if not app_state.is_authenticated() or app_state.role_name() in (None, "Player"):
+            return None
+        req("hgr_season" in input)
+        season, scope, _ = _gf_state()
+        db = get_session()
+        try:
+            ids, by_player = _gf_ids(db)
+            games = game_filters.filtered_games(db, ids or set(), season, scope)
+            ch = game_filters.player_choices(db, by_player or {}, {g.game_id for g in games}, "All hitters")
+        finally:
+            db.close()
+        with reactive.isolate():
+            cur = input.hgr_player() if "hgr_player" in input else "__all__"
+        return ui.input_select("hgr_player", "Hitter", choices=ch, selected=cur if cur in ch else "__all__")
+
+    def _gf_games(db):
+        season, scope, player = _gf_state()
+        ids, by_player = _gf_ids(db)
+        if by_player is not None and player not in ("", "__all__"):
+            ids = by_player.get(int(player), set())
+        return game_filters.filtered_games(db, ids or set(), season, scope)
+
+    @render.ui
+    def hgr_game_ui():
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("hgr_season" in input)
+        db = get_session()
+        try:
+            games = _gf_games(db)
+            if not games:
+                return ui.p("No games for these filters.", class_="text-muted small", style="margin-top:28px;")
+            choices = {str(g.game_id): _game_label(g) for g in games}
+            with reactive.isolate():
+                cur = input.game_select() if "game_select" in input else None
+            sel = _dl.take("game_id", choices) or (cur if cur in choices else None)
+            return ui.input_select("game_select", "Game", choices=choices, selected=sel)
+        finally:
+            db.close()
+
+    @render.ui
+    def hgr_summary():
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("hgr_season" in input)
+        season, scope, player = _gf_state()
+        db = get_session()
+        try:
+            ids, by_player = _gf_ids(db)
+            sch, _d = game_filters.season_choices(db, ids or set())
+            pch = None
+            if by_player is not None and player not in ("", "__all__"):
+                pch = game_filters.player_choices(db, by_player, by_player.get(int(player), set()), "")
+            n = len(_gf_games(db))
+        finally:
+            db.close()
+        return game_filters.summary(sch, season, scope, pch, player, n)
+
+    @reactive.effect
+    @reactive.event(input.hgr_clear)
+    def _gf_clear():
+        ui.update_select("hgr_season", selected=_gf_default.get())
+        ui.update_select("hgr_scope", selected="all")
+        if "hgr_player" in input:
+            ui.update_select("hgr_player", selected="__all__")
 
     @render.ui
     def batter_picker():
@@ -326,7 +389,9 @@ def hitter_game_report_server(input, output, session, app_state):
                 return ui_helpers.empty_state("No pitches recorded for any of our batters in this game yet.")
             batters = db.query(Player).filter(Player.player_id.in_(batter_ids)).order_by(Player.last_name, Player.first_name).all()
             choices = {str(p.player_id): f"{p.first_name} {p.last_name}" for p in batters}
-            return ui.input_select("batter_select", "Batter", choices=choices, selected=_dl.take("pid", choices))
+            want = input.hgr_player() if "hgr_player" in input else None
+            return ui.input_select("batter_select", "Batter", choices=choices,
+                                   selected=_dl.take("pid", choices) or (want if want in choices else None))
         finally:
             db.close()
 
