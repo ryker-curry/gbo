@@ -144,7 +144,7 @@ def _sub(r, key):
     if key == "hard":
         return f"{r['hard']} of {r['hard_n']} balls in play"
     if key == "chase":
-        return f"{r['chase_swings']} of {r['chase_n']} off the zone"
+        return f"{r['chase_swings']} of {r['chase_n']} out of zone"
     return f"{r['whiffs']} of {r['swings']} swings"
 
 

@@ -265,7 +265,7 @@ def card_html(card, hand=None):
         f'{_head("DECISIONS BY AREA")}'
         f'<div style="display:flex;gap:10px;flex-wrap:wrap">{"".join(_area_panel(a, items) for a in card["areas"])}</div>'
         f'<div style="font-size:.7rem;color:{MUTED};margin-top:6px">Catcher\'s view. Heart = middle of the zone, Edges = '
-        f'the shadow band around the zone\'s edge, Chase = everything off it. Decision points come from GBO\'s decision '
+        f'the shadow band around the zone\'s edge, Chase = everything out of the zone. Decision points come from GBO\'s decision '
         f'values (10 points = 1 run): what he did vs the other choice in that spot and count, from our own charted '
         f'games. Bar = his swing rate; solid tick = team season, dotted tick = team this game. Team = active position '
         f'players, every pitch pooled.</div>'
