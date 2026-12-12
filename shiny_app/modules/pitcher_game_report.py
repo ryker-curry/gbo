@@ -46,6 +46,8 @@ from pitch_location_stats import compute_command_precision, compute_attack_zones
 # replacement.
 from analytics import command_metrics, profile_queries, approach_angles, best_zone, command_lanes
 import velo_fade_display
+import play_race_panel
+from analytics import play_race
 from analytics import velo_fade
 import command_lanes_display
 from analytics.pitcher_game_report import compute_staff_game_totals, FPS_GOAL_PCT, SECONDARY_STRIKE_GOAL_PCT
@@ -726,7 +728,10 @@ GR_TAB_PARTS = {
     "tab_shape": {"pitch_shape"},
 }
 GR_RESEARCH = {"pitch_type_breakdown": "Pitch Type Breakdown (all stats)",
-               "command_execution": "Command & Execution (full)"}
+               "command_execution": "Command & Execution (full)",
+               # Dec 2026, Ryker: UAB-style play races. Staff only for now (sample plays).
+               "play_races": "Play Races (defense vs runner)"}
+GR_STAFF_ONLY_RESEARCH = {"play_races"}
 
 
 def _avg3(v):
@@ -803,6 +808,7 @@ def pitcher_game_report_ui():
         ui.output_ui("rapsodo_shape_section"),
         ui.output_ui("command_execution_section"),
         ui.output_ui("command_target_section"),
+        ui.output_ui("gr_play_races"),
         ui_helpers.page_footer(),
     )
 
@@ -837,12 +843,30 @@ def pitcher_game_report_server(input, output, session, app_state):
             return None
         with reactive.isolate():
             cur = input.gr_research() if "gr_research" in input else None
+        choices = {k: v for k, v in GR_RESEARCH.items()
+                   if k not in GR_STAFF_ONLY_RESEARCH or app_state.role_name() != "Player"}
         return ui.div(
-            ui.input_select("gr_research", "Research view", choices=GR_RESEARCH,
-                            selected=cur if cur in GR_RESEARCH else None, width="340px"),
+            ui.input_select("gr_research", "Research view", choices=choices,
+                            selected=cur if cur in choices else None, width="340px"),
             ui.p("Full-length views. The five tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
+        )
+
+    # Dec 2026, Ryker: Play Races. Sample plays until the video timing models
+    # are locked; then this becomes the real plays from the picked game.
+    play_race_panel.play_race_panel_server("gr_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def gr_play_races():
+        if not app_state.is_authenticated() or app_state.role_name() in (None, "Player"):
+            return None
+        req("gr_tab" in input)
+        if _view() != "play_races":
+            return None
+        return ui.div(
+            ui.h5("Play Races", class_="gbo-section-title", style="margin-top:12px;"),
+            play_race_panel.play_race_panel_ui("gr_pr"),
         )
 
     @render.ui

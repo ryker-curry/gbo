@@ -51,6 +51,8 @@ from modules.hitter_tracking import _compute_zone_scores, _build_zone_heatmap_fi
 
 from strike_zone import location_words  # noqa: F401 (moved to strike_zone, Oct 2026; shared with Pitcher Game Breakdown)
 import ui_helpers
+import play_race_panel
+from analytics import play_race
 import deep_link
 from analytics import league_baselines
 import format_helpers
@@ -76,7 +78,10 @@ HGR_PARTS = {
     "batted": {"spray", "bb_profile", "contact_zone"},
 }
 HGR_RESEARCH = {"approach": "Approach (full: discipline, count leverage, zone tiers)",
-                "batted": "Batted Balls (full: contact quality by zone)"}
+                "batted": "Batted Balls (full: contact quality by zone)",
+                # Dec 2026, Ryker: UAB-style play races. Staff only for now (sample plays).
+                "play_races": "Play Races (defense vs runner)"}
+HGR_STAFF_ONLY_RESEARCH = {"play_races"}
 
 
 def _avg3(v):
@@ -142,6 +147,7 @@ def hitter_game_report_ui():
         # all-at-bats chart grid.
         ui.output_ui("at_bat_section"),
         ui.output_ui("contact_by_zone_section"),
+        ui.output_ui("hgr_play_races"),
         ui_helpers.page_footer(),
     )
 
@@ -199,12 +205,30 @@ def hitter_game_report_server(input, output, session, app_state):
             return None
         with reactive.isolate():
             cur = input.hgr_research() if "hgr_research" in input else None
+        choices = {k: v for k, v in HGR_RESEARCH.items()
+                   if k not in HGR_STAFF_ONLY_RESEARCH or app_state.role_name() != "Player"}
         return ui.div(
-            ui.input_select("hgr_research", "Research view", choices=HGR_RESEARCH,
-                            selected=cur if cur in HGR_RESEARCH else None, width="380px"),
+            ui.input_select("hgr_research", "Research view", choices=choices,
+                            selected=cur if cur in choices else None, width="380px"),
             ui.p("Full-length views. The four tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
+        )
+
+    # Dec 2026, Ryker: Play Races. Sample plays until the video timing models
+    # are locked; then this becomes the real plays from the picked game.
+    play_race_panel.play_race_panel_server("hgr_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def hgr_play_races():
+        if not app_state.is_authenticated() or app_state.role_name() in (None, "Player"):
+            return None
+        req("hgr_tab" in input)
+        if _view() != "play_races":
+            return None
+        return ui.div(
+            ui.h5("Play Races", class_="gbo-section-title", style="margin-top:12px;"),
+            play_race_panel.play_race_panel_ui("hgr_pr"),
         )
 
     def _my_hitter(db):

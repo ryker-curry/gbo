@@ -13,7 +13,9 @@ from database import get_session
 from analytics import video_timing as vt
 from analytics.weekly_report import season_start
 import video_timing_display as vtd
+import play_race_panel
 import ui_helpers
+from analytics import play_race
 
 STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator")
 
@@ -24,6 +26,8 @@ def running_game_ui():
         ui_helpers.page_header("Running Game", "Times to the plate, holds and tempo from game video"),
         ui.output_ui("rg_filters"),
         ui.output_ui("rg_body"),
+        # Dec 2026, Ryker: Play Races (UAB-style 2D tracking) -- defense clock vs runner clock.
+        ui.output_ui("rg_play_races"),
         ui_helpers.page_footer(),
     )
 
@@ -44,6 +48,21 @@ def running_game_server(input, output, session, app_state):
             ui.input_date("rg_to", "To", value=date.today()),
             ui.input_select("rg_team", "Pitchers", choices={"ours": "PSU", "opp": "Opponents", "all": "Both"}),
             col_widths=[4, 4, 4],
+        )
+
+    # Sample plays until the video timing models are locked; then this becomes
+    # the real plays for the page's date range.
+    play_race_panel.play_race_panel_server("rg_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def rg_play_races():
+        if not _allowed():
+            return None
+        return ui.div(
+            ui.h5("Play Races", class_="gbo-section-title", style="margin-top:28px;"),
+            ui.p("Defense clock vs runner clock on grounders, double plays, steals and bunts, with every "
+                 "fielder's path drawn to scale.", class_="text-muted small"),
+            play_race_panel.play_race_panel_ui("rg_pr"),
         )
 
     @render.ui
