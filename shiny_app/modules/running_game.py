@@ -16,6 +16,14 @@ import video_timing_display as vtd
 import play_race_panel
 import ui_helpers
 import run_replay
+
+
+def _season_of(play):
+    """'2026-03-20' -> 'Spring 2026'; Aug-Dec -> 'Fall'."""
+    d = play.get("date") or ""
+    if len(d) < 7:
+        return "Unknown"
+    return f"{'Fall' if int(d[5:7]) >= 8 else 'Spring'} {d[:4]}"
 from analytics import play_race
 
 STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator")
@@ -62,11 +70,10 @@ def running_game_server(input, output, session, app_state):
     def rg_run_replay():
         if not _allowed():
             return None
-        req("rg_from" in input)
         from analytics import run_game_plays
         db = get_session()
         try:
-            plays = run_game_plays.timed_plays(db, input.rg_from(), input.rg_to())
+            plays = run_game_plays.timed_plays(db)            # every season -- not the page's date range
         finally:
             db.close()
         # player picker: everyone in these plays (catchers / pitchers / runners), PSU first
@@ -82,14 +89,16 @@ def running_game_server(input, output, session, app_state):
                                                for nm, v in order}
         return ui.div(
             ui.h5("Running Game Replay", class_="gbo-section-title", style="margin-top:28px;"),
-            ui.p("Every fully timed steal, pickoff and catcher throwdown in the date range above, drawn to scale: the "
+            ui.p("Every fully timed steal, pickoff and catcher throwdown from every season, drawn to scale: the "
                  "defense clock racing the runner, the margin, and where the throw arrived. Pick a catcher to see just "
                  "his throws.", class_="text-muted small"),
             ui.layout_columns(
                 ui.input_select("rg_rr_who", "Plays", choices={"all": "All", "def": "PSU on defense (our catchers / pitchers)",
                                                                "run": "PSU runners", "opp": "Opponent catchers & pitchers"}),
                 ui.input_select("rg_rr_player", "Player", choices=pchoices),
-                col_widths=[6, 6],
+                ui.input_select("rg_rr_season", "Season", choices={"__all__": "All seasons"} | {
+                    s_: s_ for s_ in sorted({_season_of(p) for p in plays}, reverse=True)}),
+                col_widths=[4, 5, 3],
             ) if plays else None,
             ui.output_ui("rg_run_replay_body") if plays else
             ui_helpers.empty_state("No fully timed running-game plays in this range yet. They show once catcher throws "
@@ -104,7 +113,7 @@ def running_game_server(input, output, session, app_state):
         from analytics import run_game_plays
         db = get_session()
         try:
-            plays = run_game_plays.timed_plays(db, input.rg_from(), input.rg_to())
+            plays = run_game_plays.timed_plays(db)
         finally:
             db.close()
         who, person = input.rg_rr_who(), (input.rg_rr_player() if "rg_rr_player" in input else "__all__")
@@ -116,6 +125,9 @@ def running_game_server(input, output, session, app_state):
             plays = [p for p in plays if not (p.get("our_catcher") or p.get("our_pitcher"))]
         if person != "__all__":
             plays = [p for p in plays if person in (p.get("catcher"), p.get("pitcher"), p.get("runner"))]
+        season = input.rg_rr_season() if "rg_rr_season" in input else "__all__"
+        if season != "__all__":
+            plays = [p for p in plays if _season_of(p) == season]
         return run_replay.replay_ui(plays, empty="No plays for these filters.")
 
     @render.ui

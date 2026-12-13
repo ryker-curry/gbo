@@ -52,6 +52,9 @@ RUN_REPLAY_CSS = r"""
 .gbo-rr .rr-num{font-variant-numeric:tabular-nums;text-align:right;font-weight:700}
 .gbo-rr .rr-track{position:relative;height:24px;background:#141312;border:1px solid var(--rr-line);border-radius:6px;overflow:hidden}
 .gbo-rr .rr-seg{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;font-size:.66rem;color:#141312;font-weight:700;white-space:nowrap;overflow:hidden}
+.gbo-rr .rr-key{display:flex;flex-wrap:wrap;gap:2px 12px;margin:-2px 0 8px 92px;font-size:.72rem;color:var(--rr-mut);font-variant-numeric:tabular-nums}
+.gbo-rr .rr-key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+@media (max-width:520px){.gbo-rr .rr-key{margin-left:0}}
 .gbo-rr .rr-cursor{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--rr-ink)}
 .gbo-rr .rr-result{font-size:1.7rem;font-weight:800;line-height:1.1;margin:8px 0 2px}
 .gbo-rr .rr-result.out{color:#8fd18b}.gbo-rr .rr-result.safe{color:#e0525e}
@@ -204,8 +207,9 @@ function draw(B,p,t){
 /* ---------- clocks ---------- */
 function clocks(B,t){
   const max=Math.max(B.dTotal,B.rTotal||0)*1.06;
-  const row=(label,parts,total)=>{let x=0;const segs=parts.map(([l,v,col])=>{const w=v/max*100,h=`<div class="rr-seg" style="left:${x}%;width:${w}%;background:${col}" title="${esc(l)} ${v.toFixed(2)} s">${w>13?esc(l):''}</div>`;x+=w;return h;}).join('');
-    const shown=Math.min(t,total);return `<div class="rr-row"><div class="rr-lbl">${esc(label)}</div><div class="rr-track">${segs}<div style="position:absolute;top:0;bottom:0;left:${shown/max*100}%;right:0;background:rgba(20,19,18,.72)"></div><div class="rr-cursor" style="left:${Math.min(t,max)/max*100}%"></div></div><div class="rr-num">${(t>=total?total:shown).toFixed(2)}</div></div>`;};
+  const row=(label,parts,total)=>{let x=0;const segs=parts.map(([l,v,col])=>{const w=v/max*100,h=`<div class="rr-seg" style="left:${x}%;width:${w}%;background:${col}" title="${esc(l)} ${v.toFixed(2)} s"></div>`;x+=w;return h;}).join('');
+    const key=`<div class="rr-key">${parts.map(([l,v,col])=>`<span><i style="background:${col}"></i>${esc(l)} ${v.toFixed(2)}</span>`).join('')}</div>`;
+    const shown=Math.min(t,total);return `<div class="rr-row"><div class="rr-lbl">${esc(label)}</div><div class="rr-track">${segs}<div style="position:absolute;top:0;bottom:0;left:${shown/max*100}%;right:0;background:rgba(20,19,18,.72)"></div><div class="rr-cursor" style="left:${Math.min(t,max)/max*100}%"></div></div><div class="rr-num">${(t>=total?total:shown).toFixed(2)}</div></div>`+key;};
   let h=`<h3>Clocks</h3>`+row(B.dLabel,B.dParts,B.dTotal);
   if(B.rParts) h+=row(B.rLabel,B.rParts,B.rTotal);
   $('clocks').innerHTML=h;
