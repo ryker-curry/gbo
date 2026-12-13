@@ -115,7 +115,8 @@ def from_timer_rows(rows):
         to = _int(base_s[:1]) if base_s[:1].isdigit() else None
         a_side = (r.get("arr_side") or "").strip()
         a_height = (r.get("arr_height") or "").strip()
-        common = {"log_id": r.get("log_id") or "", "share_url": "", "inning": r.get("inning") or "",
+        common = {"log_id": (r.get("log_id") or "").split(".")[0], "share_url": "", "inning": r.get("inning") or "",
+                  "game_date": (r.get("game_date") or "").strip(),
                   "arrival_side": "" if a_side.lower() in _NONE else a_side,
                   "arrival_height": "" if a_height.lower() in _NONE else a_height,
                   "flag": ""}
@@ -233,11 +234,18 @@ def build_records(rows, game_date):
     return recs
 
 
-def link(db, recs, game_date, opponent=None):
-    games = db.query(Game).filter(Game.game_date == game_date, Game.is_intrasquad.isnot(True)).all()
-    if opponent and len(games) > 1:
-        games = [g for g in games if opponent.lower() in (g.opponent_name or "").lower()]
-    game = games[0] if len(games) == 1 else None
+_UNSET = object()
+
+
+def link(db, recs, game_date, opponent=None, game=_UNSET):
+    """game: pass the GBO Game (or None) when it's already known (timer imports)."""
+    if game is _UNSET:
+        games = db.query(Game).filter(Game.game_date == game_date, Game.is_intrasquad.isnot(True)).all()
+        if opponent and len(games) > 1:
+            games = [g for g in games if opponent.lower() in (g.opponent_name or "").lower()]
+        game = games[0] if len(games) == 1 else None
+    else:
+        games = [game] if game else []
     players = {_name_key(f"{p.first_name} {p.last_name}"): p.player_id for p in db.query(Player).all()}
     roster = {}
     if game and game.opponent_team_id:
@@ -330,4 +338,52 @@ def import_file(db, path, game_date, opponent=None, dry_run=False):
         db.rollback()
     else:
         report["added"], report["updated"] = save(db, recs)
+    return report
+
+
+def import_timer_file(db, path, pitchlogs="~/Movies/gbo-tracker/output/pitchlogs", dry_run=False):
+    """A Game Video Timer export that can span many games: each play is put in
+    its game by its AWRE clip id (services/awre_game_match), or by the export's
+    game date when it has one. -> report with a line per game."""
+    from datetime import date as _date
+    from services.awre_game_match import load_pitchlogs, match_games
+    with open(path, newline="") as fh:
+        rows = from_timer_rows(list(csv.DictReader(fh)))
+    clip_game, ainfo = load_pitchlogs(pitchlogs)
+    groups, no_game = {}, []
+    for r in rows:
+        ag = clip_game.get(r["log_id"])
+        if ag is not None:
+            r["game_id"] = str(ag)                       # AWRE game id column
+            groups.setdefault(("awre", ag), []).append(r)
+        elif r.get("game_date"):
+            groups.setdefault(("date", r["game_date"]), []).append(r)
+        else:
+            no_game.append(r)
+    gmap = match_games(db, {ag: ainfo[ag] for kind, ag in groups if kind == "awre"})
+    report = {"games": [], "rows": 0, "flagged": 0, "added": 0, "updated": 0,
+              "no_game": len(no_game), "our_unmatched": set(), "added_to_roster": []}
+    for (kind, key), grp in sorted(groups.items(), key=lambda t: str(t[0])):
+        if kind == "awre":
+            d, game = ainfo[key]["date"], gmap.get(key)
+            recs = build_records(grp, d)
+            rep = link(db, recs, d, game=game)
+            label = f"AWRE {key} · {d} vs {ainfo[key]['opponent']}"
+        else:
+            d = _date.fromisoformat(key)
+            recs = build_records(grp, d)
+            rep = link(db, recs, d)
+            label = f"{d}"
+        if not dry_run:
+            a, u = save(db, recs)
+            report["added"] += a
+            report["updated"] += u
+        report["rows"] += len(recs)
+        report["flagged"] += sum(1 for r in recs if r.get("flag"))
+        report["our_unmatched"] |= set(rep["our_unmatched"])
+        report["added_to_roster"] += rep["added_to_roster"]
+        report["games"].append((label, rep["game_id"], len(recs)))
+    if dry_run:
+        db.rollback()
+    report["our_unmatched"] = sorted(report["our_unmatched"])
     return report
