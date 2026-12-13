@@ -720,22 +720,22 @@ def _all_pitch_locations_figure(pitches, color_by, baseline, own_idx_map=None, b
 
 
 # Dec 2026, Ryker (view cleanup, same as the Deep Dives): five tabs a coach
-# reads after a game; the full-length views stay under "Research".
+# reads after a game; the full-length views stay under "Full views" (was "Research";
+# renamed Dec 12 2026, Ryker). Running Game moved out of that menu into its own tab.
 GR_TABS = {"tab_summary": "Summary", "tab_command": "Command", "tab_approach": "Approach",
-           "tab_atbats": "At-Bats", "tab_shape": "Shape"}
+           "tab_atbats": "At-Bats", "tab_shape": "Shape", "tab_running": "Running Game"}
 GR_TAB_PARTS = {
     "tab_summary": {"pitch_type_breakdown"},
     "tab_command": {"zone_exec", "pitch_locations"},
     "tab_approach": {"count_situational", "results"},
     "tab_atbats": {"at_bats", "pitch_by_pitch"},
     "tab_shape": {"pitch_shape"},
+    "tab_running": {"run_replay"},
 }
 GR_RESEARCH = {"pitch_type_breakdown": "Pitch Type Breakdown (all stats)",
                "command_execution": "Command & Execution (full)",
                # Dec 2026, Ryker: UAB-style play races. Staff only for now (sample plays).
-               "play_races": "Play Races (defense vs runner)",
-               # Dec 12 2026, Ryker: real, fully timed steals / pickoffs / throwdowns (run_replay.py).
-               "run_replay": "Running Game Replay (steals, pickoffs, throwdowns)"}
+               "play_races": "Play Races (defense vs runner)"}
 GR_STAFF_ONLY_RESEARCH = {"play_races"}
 
 
@@ -852,9 +852,9 @@ def pitcher_game_report_server(input, output, session, app_state):
         choices = {k: v for k, v in GR_RESEARCH.items()
                    if k not in GR_STAFF_ONLY_RESEARCH or app_state.role_name() != "Player"}
         return ui.div(
-            ui.input_select("gr_research", "Research view", choices=choices,
+            ui.input_select("gr_research", "Full view", choices=choices,
                             selected=cur if cur in choices else None, width="340px"),
-            ui.p("Full-length views. The five tabs above are the short versions built for coaches.",
+            ui.p("Full-length views. The tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
         )
@@ -871,7 +871,7 @@ def pitcher_game_report_server(input, output, session, app_state):
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
         req("gr_tab" in input)
-        if _view() != "run_replay":
+        if not _shows("run_replay"):
             return None
         req("game_select" in input)
         from analytics import run_game_plays
@@ -1371,7 +1371,7 @@ def pitcher_game_report_server(input, output, session, app_state):
             with reactive.isolate():
                 cur = input.gr_tab() if "gr_tab" in input else None
             choices = dict(GR_TABS)
-            choices["research"] = "Research"
+            choices["research"] = "Full views"
             return ui.div(
                 ui.tags.style(PP_TAB_CSS),
                 ui.hr(),

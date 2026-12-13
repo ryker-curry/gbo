@@ -69,13 +69,16 @@ from format_helpers import (
 
 
 # Dec 2026, Ryker (view cleanup): four tabs -- one hitter's game is ~6 PA, so
-# a fifth would be nearly empty. Full-length versions stay under "Research".
-HGR_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_atbats": "At-Bats", "tab_batted": "Batted Balls"}
+# a fifth stat tab would be nearly empty. Full-length versions stay under "Full views"
+# (was "Research"; renamed Dec 12 2026, Ryker). Running Game is its own tab.
+HGR_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_atbats": "At-Bats", "tab_batted": "Batted Balls",
+            "tab_running": "Running Game"}
 HGR_PARTS = {
     "tab_summary": {"card"},
     "tab_approach": {"decisions", "situational"},
     "tab_atbats": {"at_bats"},
     "tab_batted": {"spray", "bb_profile"},
+    "tab_running": {"run_replay"},
     # Research (full)
     "approach": {"decisions", "situational", "discipline_full"},
     "batted": {"spray", "bb_profile", "contact_zone"},
@@ -83,9 +86,7 @@ HGR_PARTS = {
 HGR_RESEARCH = {"approach": "Approach (full: discipline, count leverage, zone tiers)",
                 "batted": "Batted Balls (full: contact quality by zone)",
                 # Dec 2026, Ryker: UAB-style play races. Staff only for now (sample plays).
-                "play_races": "Play Races (defense vs runner)",
-                # Dec 12 2026, Ryker: real, fully timed steals / pickoffs / throwdowns (run_replay.py).
-                "run_replay": "Running Game Replay (steals, pickoffs, throwdowns)"}
+                "play_races": "Play Races (defense vs runner)"}
 HGR_STAFF_ONLY_RESEARCH = {"play_races"}
 
 
@@ -271,7 +272,7 @@ def hitter_game_report_server(input, output, session, app_state):
         with reactive.isolate():
             cur = input.hgr_tab() if "hgr_tab" in input else None
         choices = dict(HGR_TABS)
-        choices["research"] = "Research"
+        choices["research"] = "Full views"
         return ui.div(
             ui.tags.style(PP_TAB_CSS),
             ui.div(ui.input_radio_buttons("hgr_tab", None, choices=choices,
@@ -291,9 +292,9 @@ def hitter_game_report_server(input, output, session, app_state):
         choices = {k: v for k, v in HGR_RESEARCH.items()
                    if k not in HGR_STAFF_ONLY_RESEARCH or app_state.role_name() != "Player"}
         return ui.div(
-            ui.input_select("hgr_research", "Research view", choices=choices,
+            ui.input_select("hgr_research", "Full view", choices=choices,
                             selected=cur if cur in choices else None, width="380px"),
-            ui.p("Full-length views. The four tabs above are the short versions built for coaches.",
+            ui.p("Full-length views. The tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
         )
@@ -310,7 +311,7 @@ def hitter_game_report_server(input, output, session, app_state):
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None
         req("hgr_tab" in input)
-        if _view() != "run_replay":
+        if not _shows("run_replay"):
             return None
         req("game_select" in input)
         from analytics import run_game_plays
