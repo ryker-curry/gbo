@@ -355,6 +355,15 @@ def import_timer_file(db, path, pitchlogs="~/Movies/gbo-tracker/output/pitchlogs
         ag = clip_game.get(r["log_id"])
         if ag is not None:
             r["game_id"] = str(ag)                       # AWRE game id column
+            psu_def = ainfo[ag]["defense"].get(r["log_id"])
+            if psu_def is not None:                      # older exports have no team: AWRE says who was in the field
+                d_team, o_team = (OUR_TEAM, "Opponent") if psu_def else ("Opponent", OUR_TEAM)
+                if r.get("thrower") == "catcher" and not r.get("catcher_team"):
+                    r["catcher_team"] = d_team
+                if r.get("pitcher_name") and not r.get("pitcher_team"):
+                    r["pitcher_team"] = d_team
+                if not r.get("runner_team") and (r.get("runner_name") or r.get("runner_first_move") is not None):
+                    r["runner_team"] = o_team
             groups.setdefault(("awre", ag), []).append(r)
         elif r.get("game_date"):
             groups.setdefault(("date", r["game_date"]), []).append(r)

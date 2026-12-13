@@ -38,8 +38,9 @@ def _opp_word(name):
 
 
 def load_pitchlogs(folder):
-    """-> (clip_game {log_id: awre game}, games {awre game: {date, opponent, psu}}),
-    psu = Counter of (inning, pitcher last name) for PSU pitches."""
+    """-> (clip_game {log_id: awre game}, games {awre game: {date, opponent, psu, defense}}),
+    psu = Counter of (inning, pitcher last name) for PSU pitches,
+    defense = {log_id: True if PSU was in the field on that pitch}."""
     clip_game, games = {}, {}
     for path in glob.glob(os.path.join(os.path.expanduser(folder), "*.csv")):
         with open(path, newline="") as fh:
@@ -52,7 +53,9 @@ def load_pitchlogs(folder):
         psu = Counter((int(r["inning_number"]), _last(r.get("pitcher_name")))
                       for r in rows if OUR in (r.get("pitcher_team") or "") and (r.get("inning_number") or "").isdigit())
         games[ag] = {"date": datetime.fromtimestamp(min(stamps), TZ).date() if stamps else None,
-                     "opponent": teams.most_common(1)[0][0] if teams else "", "psu": psu}
+                     "opponent": teams.most_common(1)[0][0] if teams else "", "psu": psu,
+                     "defense": {(r.get("log_id") or "").split(".")[0]: OUR in (r.get("pitcher_team") or "")
+                                 for r in rows if r.get("log_id") and r.get("pitcher_team")}}
         for r in rows:
             lid = (r.get("log_id") or "").split(".")[0]
             if lid:
