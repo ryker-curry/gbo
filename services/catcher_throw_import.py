@@ -31,6 +31,11 @@ throwdowns). Column names (order doesn't matter, extra columns are ignored):
     arrival_height     high / chest / tag height / short hop / in dirt
     arrival_x, arrival_z  optional measured spot in inches (x + = runner side, z = above the bag)
 
+  Game Video Timer export (handtimes_*.csv) is read directly -- see from_timer_rows():
+  catcher throwdowns (steal attempts, pickoff throws, between-innings) and
+  Base stealer plays (steal attempts with the catcher's throw, and pitcher
+  pickoff attempts), with every mark it tagged.
+
   Pitcher pickoffs (Dec 12 2026): same file, thrower = pitcher, throw_type = pickoff
     thrower            catcher (default) / pitcher
     pitcher_name, pitcher_team
@@ -85,6 +90,78 @@ def _name_key(s):
     return name_key(s)
 
 
+def _mark(r, k):
+    return _num(r.get(f"mark_{k}_s"))
+
+
+def _diff(a, b):
+    return None if a is None or b is None else round(b - a, 3)
+
+
+_NONE = ("", "—", "-", "none", "n/a")
+
+
+def from_timer_rows(rows):
+    """Game Video Timer (handtimes_*.csv) rows -> this importer's columns.
+    Only plays with a throw to a base: Catcher throwdown plays, and Base
+    stealer plays (steal attempts where the catcher threw, pitcher pickoff
+    attempts). Skipped clips and other play types are left out."""
+    out = []
+    for r in rows:
+        if (r.get("note") or "").startswith("SKIPPED"):
+            continue
+        typ = (r.get("play_type") or "").strip()
+        base_s = (r.get("base") or "").strip().upper()
+        to = _int(base_s[:1]) if base_s[:1].isdigit() else None
+        a_side = (r.get("arr_side") or "").strip()
+        a_height = (r.get("arr_height") or "").strip()
+        common = {"log_id": r.get("log_id") or "", "share_url": "", "inning": r.get("inning") or "",
+                  "arrival_side": "" if a_side.lower() in _NONE else a_side,
+                  "arrival_height": "" if a_height.lower() in _NONE else a_height,
+                  "flag": ""}
+        pfm, rfm, mitt, bag = _mark(r, "pfm"), _mark(r, "rfm"), _mark(r, "mitt"), _mark(r, "bag")
+        res = (r.get("result") or "").strip().lower()
+        result = "out" if res in ("cs", "out (pickoff)", "picked off") else ("safe" if res in ("sb", "safe (pickoff)", "safe back") else "")
+        if typ == "throw":
+            kind = (r.get("kind") or "").lower()
+            ttype = "throwdown" if "between" in kind else ("pickoff" if "pickoff" in kind else "steal")
+            rel, glove = _mark(r, "rel"), _mark(r, "glove")
+            cteam = (r.get("cteam") or "").strip()
+            c_team = OUR_TEAM if cteam == "PSU" else ("Opponent" if cteam == "Opponent" else "")
+            r_team = "" if not c_team else ("Opponent" if c_team == OUR_TEAM else OUR_TEAM)
+            out.append({**common, "thrower": "catcher", "throw_type": ttype, "base": str(to or 2),
+                        "catcher_name": r.get("catcher") or "", "catcher_team": c_team,
+                        "transfer": r.get("exch") or _diff(mitt, rel), "throw": r.get("flight") or _diff(rel, glove),
+                        "result": result if ttype != "throwdown" else "",
+                        "runner_name": r.get("runner") or "", "runner_team": r_team,
+                        "runner_first_move": rfm, "runner_arrival": bag,
+                        "pitcher_name": r.get("pitcher") or "", "pitcher_team": r_team if ttype != "throwdown" else "",
+                        "pitcher_first_move": pfm, "time_to_plate": r.get("ttp") or _diff(pfm, mitt)})
+        elif typ == "steal":
+            event = (r.get("event") or "").lower()
+            team = (r.get("team") or "").strip()
+            r_team = OUR_TEAM if team == "PSU" else ("Opponent" if team == "Opponent" else "")
+            d_team = "" if not r_team else ("Opponent" if r_team == OUR_TEAM else OUR_TEAM)
+            prel, crel, glove = _mark(r, "rel"), _mark(r, "crel"), _mark(r, "glove")
+            if "pickoff" in event:
+                frm = (to - 1) if to in (2, 3) else 1          # "Stealing 2B" -> he's on 1st
+                out.append({**common, "thrower": "pitcher", "throw_type": "pickoff", "base": str(frm),
+                            "pitcher_name": r.get("pitcher") or "", "pitcher_team": d_team,
+                            "move": _diff(pfm, prel), "throw": _diff(prel, glove), "pickoff_first_move": pfm,
+                            "result": result, "runner_name": r.get("runner") or "", "runner_team": r_team,
+                            "runner_first_move": rfm, "runner_arrival": bag, "from_base": str(frm),
+                            "catcher_name": "", "catcher_team": ""})
+            elif crel is not None:                              # steal attempt where the catcher threw
+                out.append({**common, "thrower": "catcher", "throw_type": "steal", "base": str(to or 2),
+                            "catcher_name": r.get("catcher") or "", "catcher_team": d_team,
+                            "transfer": _diff(mitt, crel), "throw": _diff(crel, glove), "result": result,
+                            "runner_name": r.get("runner") or "", "runner_team": r_team,
+                            "runner_first_move": rfm, "runner_arrival": bag,
+                            "pitcher_name": r.get("pitcher") or "", "pitcher_team": d_team,
+                            "pitcher_first_move": pfm, "time_to_plate": r.get("ttp") or _diff(pfm, mitt)})
+    return out
+
+
 def build_records(rows, game_date):
     """Tracker rows -> dicts for catcher_throw_timing (no DB access)."""
     recs, seen = [], Counter()
@@ -136,6 +213,8 @@ def build_records(rows, game_date):
         recs.append({
             "thrower": thrower, "pitcher_name": p_name, "pitcher_team": p_team, "is_our_pitcher": p_team == OUR_TEAM,
             "move_s": move, "pickoff_first_move_s": _num(r.get("pickoff_first_move")) if thrower == "pitcher" else None,
+            "pitcher_first_move_s": _num(r.get("pitcher_first_move")) if thrower == "catcher" else None,
+            "time_to_plate": _num(r.get("time_to_plate")) if thrower == "catcher" else None,
             "arrival_side": a_side, "arrival_height": a_height,
             "arrival_x_in": _num(r.get("arrival_x")), "arrival_z_in": _num(r.get("arrival_z")),
             "runner_name": r_name, "runner_team": r_team, "is_our_runner": r_team == OUR_TEAM,
@@ -168,6 +247,8 @@ def link(db, recs, game_date, opponent=None):
     for r in recs:
         r["game_id"] = game.game_id if game else None
         key = _name_key(r["catcher_name"])
+        if key and not r.get("catcher_team") and key in players:      # timer rows without a team: PSU if he's on our roster
+            r["is_our_catcher"] = True
         if r["is_our_catcher"]:
             r["player_id"] = players.get(key)
         elif key and game and game.opponent_team_id:
@@ -181,6 +262,8 @@ def link(db, recs, game_date, opponent=None):
             r["opponent_player_id"] = op.opponent_player_id
         # pitcher (pickoffs): PSU roster by name, else their roster
         pkey = _name_key(r.get("pitcher_name"))
+        if pkey and not r.get("pitcher_team") and pkey in players:
+            r["is_our_pitcher"] = True
         if pkey and r.get("is_our_pitcher"):
             r["pitcher_player_id"] = players.get(pkey)
         elif pkey and game and game.opponent_team_id:
@@ -194,6 +277,8 @@ def link(db, recs, game_date, opponent=None):
             r["pitcher_opponent_player_id"] = pop_.opponent_player_id
         # runner: PSU roster by name, else their roster (position left blank)
         rkey = _name_key(r.get("runner_name"))
+        if rkey and not r.get("runner_team") and rkey in players:
+            r["is_our_runner"] = True
         if rkey and r.get("is_our_runner"):
             r["runner_player_id"] = players.get(rkey)
         elif rkey and game and game.opponent_team_id:
@@ -234,7 +319,10 @@ def save(db, recs):
 
 def import_file(db, path, game_date, opponent=None, dry_run=False):
     with open(path, newline="") as fh:
-        recs = build_records(list(csv.DictReader(fh)), game_date)
+        rows = list(csv.DictReader(fh))
+    if rows and "play_type" in rows[0] and "mark_mitt_s" in rows[0]:      # Game Video Timer export
+        rows = from_timer_rows(rows)
+    recs = build_records(rows, game_date)
     report = link(db, recs, game_date, opponent)
     report["rows"] = len(recs)
     report["flagged"] = sum(1 for r in recs if r.get("flag"))

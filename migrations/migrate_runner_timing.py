@@ -27,6 +27,10 @@ Pitcher pickoffs (same table, thrower = 'pitcher'):
   - pickoff_first_move_s: seconds into the clip of that first move (starts the
     pickoff replay's clock, so the runner's read lines up with it)
   Pitcher rows leave pop_time empty, so they never mix into catcher pop times.
+Steal / back-pick clocks tagged on the same clip (Game Video Timer):
+  - pitcher_first_move_s: clip seconds of the pitcher's first move to the plate
+  - time_to_plate: first move -> ball in the mitt
+  (used before falling back to video_pitch_timing on the same AWRE pitch)
 Safe to re-run.
 """
 
@@ -56,6 +60,8 @@ SQL = [
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS pitcher_opponent_player_id INTEGER REFERENCES opponent_players(opponent_player_id) ON DELETE SET NULL",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS move_s NUMERIC(5, 3)",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS pickoff_first_move_s NUMERIC(7, 3)",
+    "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS pitcher_first_move_s NUMERIC(7, 3)",
+    "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS time_to_plate NUMERIC(5, 3)",
 ]
 
 

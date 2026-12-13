@@ -3020,6 +3020,9 @@ class CatcherThrowTiming(Base):
     pitcher_opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True)
     move_s = Column(Numeric(5, 3), nullable=True)         # pitcher first move -> release on a pickoff
     pickoff_first_move_s = Column(Numeric(7, 3), nullable=True)   # clip seconds of that first move
+    # steal / back-pick: the pitch's clock tagged on the same clip (Game Video Timer)
+    pitcher_first_move_s = Column(Numeric(7, 3), nullable=True)
+    time_to_plate = Column(Numeric(5, 3), nullable=True)
     source = Column(String(12), nullable=False, default="tracker")   # tracker / manual
     flag = Column(String(80), nullable=True)
     review_status = Column(String(12), nullable=False, default="auto")
