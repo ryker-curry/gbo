@@ -246,15 +246,31 @@ def swing_map_rows(maps):
     return "".join(out)
 
 
-def approach_table(a):
+# Dec 13 2026, Ryker: ahead / behind from the side of whoever the report is for. The
+# approach data is keyed hitter-side (analytics/hitter_scouting.COUNT_STATES); an
+# opponent hitter's breakdown is for our pitchers, so there the columns flip to the
+# pitcher's count. Our own hitters' breakdown stays on the hitter's side.
+_PITCHER_VIEW = {"Ahead": "Behind", "Behind": "Ahead"}
+
+
+def _approach_columns(pitcher_view):
+    """[(data_key, header)] in the reader's order."""
+    if not pitcher_view:
+        return [(st, st) for st in COUNT_STATES]
+    return [(_PITCHER_VIEW.get(st, st), st) for st in COUNT_STATES]
+
+
+def approach_table(a, pitcher_view=False):
+    cols = _approach_columns(pitcher_view)
+
     def cell(v):
         if v is None:
             return "<td>—</td>"
         return f'<td style="background:rgba(122,31,43,{.05 + .5*min(1, v/70):.2f})">{v}%</td>'
-    rows = "".join(f'<tr><td>{lbl}</td>{"".join(cell(a[st][k]) for st in COUNT_STATES)}</tr>'
+    rows = "".join(f'<tr><td>{lbl}</td>{"".join(cell(a[st][k]) for st, _h in cols)}</tr>'
                    for k, lbl in (("swing", "Swing"), ("chase", "Chase"), ("whiff", "Whiff")))
-    rows += '<tr class="nrow"><td class="muted">Pitches</td>' + "".join(f'<td class="muted">{a[st]["n"]}</td>' for st in COUNT_STATES) + "</tr>"
-    head = "".join(f"<th>{st}</th>" for st in COUNT_STATES)
+    rows += '<tr class="nrow"><td class="muted">Pitches</td>' + "".join(f'<td class="muted">{a[st]["n"]}</td>' for st, _h in cols) + "</tr>"
+    head = "".join(f"<th>{h}</th>" for _st, h in cols)
     return f'<table class="mini"><thead><tr><th></th>{head}</tr></thead><tbody>{rows}</tbody></table>'
 
 
@@ -318,7 +334,7 @@ def bat_speed_block(bs):
             f'<p class="muted small">Estimate from exit velo and pitch speed (q = {bs["q"]}), not a bat sensor.</p>')
 
 
-def _hitter_page2(h, kicker):
+def _hitter_page2(h, kicker, psu=False):
     b = h["b"]
     sp = b["swing_plane"]
     read = sp["read"] or (f"Needs {MIN_LA_FIT}+ balls in play with a launch angle for a read." if len(sp["points"]) < MIN_LA_FIT
@@ -335,12 +351,13 @@ def _hitter_page2(h, kicker):
    swing (does damage down, beatable up); below = flatter (handles the high fastball, beats low pitches into the ground).
    This is a read from batted balls, not bat-tracking attack angle.</p></div>
   <div><h2>By pitch height</h2>{bands_table(sp)}
-   <h2 style="margin-top:10px">Approach by count <span class="muted small" style="text-transform:none;letter-spacing:0">hitter's count</span></h2>
-   {approach_table(b["approach"])}
+   <h2 style="margin-top:10px">Approach by count <span class="muted small" style="text-transform:none;letter-spacing:0">{"hitter's count" if psu else "pitcher's count"}</span></h2>
+   {approach_table(b["approach"], pitcher_view=not psu)}
    {bat_speed_block(b.get("bat_speed"))}</div>
  </div>
  <div class="foot">Swing maps need 3+ swings at a pitch family from that side. Hard-hit = 95+ mph exit velo (SmartPark) or charted solid / squared up.
- Ahead / behind are from the hitter's side (ahead = more balls than strikes).</div>
+ {"Ahead / behind are from the hitter's side (ahead = more balls than strikes)." if psu else
+   "Ahead / behind are from the pitcher's side (ahead = more strikes than balls)."}</div>
 </div>"""
 
 
@@ -370,5 +387,5 @@ def render(data, catchers, team_name=""):
 
 def render_psu(data):
     """Our hitters in the same layout (January intrasquads): two pages per hitter, no plan / team page."""
-    pages = "".join(_hitter_page(h, psu=True) + _hitter_page2(h, "Pitt State hitter") for h in data["hitters"])
+    pages = "".join(_hitter_page(h, psu=True) + _hitter_page2(h, "Pitt State hitter", psu=True) for h in data["hitters"])
     return f'<div class="gbo-opr">{CSS}{pages}</div>'

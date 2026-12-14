@@ -294,7 +294,30 @@ def _page(rep):
 
 
 # ------------------------------------------------------------------ page 2: locations, usage, looks like
-STATE_LABELS = ("All", "0-0", "Behind", "Even", "Ahead", "Pre-2K", "2K")
+STATE_LABELS = ("All", "0-0", "Behind", "Even", "Ahead", "Pre-2K", "2K")   # data keys: PITCHER's side
+
+
+# Dec 13 2026, Ryker: ahead / behind read from the side of whoever the report is
+# for. An opponent pitcher's report is for our HITTERS, so its columns are the
+# hitter's count (Ahead = more balls than strikes). A Pitt State pitcher's report
+# is for our pitchers, so it stays on the pitcher's side. The data underneath is
+# always keyed pitcher-side (analytics/opponent_pitcher_report.count_states);
+# only the column order and labels flip here.
+_HITTER_VIEW = {"Ahead": "Behind", "Behind": "Ahead"}
+
+
+def _state_columns(rep):
+    """[(data_key, header)] for the usage table, in the reader's order."""
+    if rep.get("is_psu"):
+        return [(st, st) for st in STATE_LABELS]
+    order = ("All", "0-0", "Ahead", "Even", "Behind", "Pre-2K", "2K")   # hitter's words
+    return [(_HITTER_VIEW.get(h, h), h) for h in order]
+
+
+def count_side_note(rep):
+    return ("Counts from the pitcher's side: Ahead = more strikes than balls, Behind = more balls than strikes."
+            if rep.get("is_psu") else
+            "Counts from the hitter's side: Ahead = more balls than strikes (hitter's count), Behind = more strikes than balls.")
 HEAT_MIN = 4
 
 
@@ -374,20 +397,21 @@ def usage_table(rep, side):
     if not u:
         return '<p class="muted">None seen.</p>'
     tot = u["total"]
+    cols = _state_columns(rep)
     rows = []
     for t in [t["type"] for t in rep["types"]]:
         c = u["types"].get(t)
         if not c:
             continue
         tds = []
-        for st in STATE_LABELS:
+        for st, _h in cols:
             n = tot.get(st, 0)
             v = 100 * c.get(st, 0) / n if n else None
             shade = 0 if v is None else min(1, v / 75)
             tds.append(f'<td style="background:rgba(122,31,43,{.05 + .5*shade:.2f})">{"—" if v is None else f"{v:.0f}%"}</td>')
         rows.append(f'<tr><td><span class="sw" style="background:{get_pitch_color(t)}"></span>{_e(t)}</td>{"".join(tds)}</tr>')
-    rows.append('<tr class="nrow"><td class="muted">Pitches</td>' + "".join(f'<td class="muted">{tot.get(st, 0)}</td>' for st in STATE_LABELS) + "</tr>")
-    head = "".join(f"<th>{st}</th>" for st in STATE_LABELS)
+    rows.append('<tr class="nrow"><td class="muted">Pitches</td>' + "".join(f'<td class="muted">{tot.get(st, 0)}</td>' for st, _h in cols) + "</tr>")
+    head = "".join(f"<th>{h}</th>" for _st, h in cols)
     return f'<table class="mini"><thead><tr><th>Pitch</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
 
 
@@ -441,7 +465,7 @@ def looks_like_table(rep):
 
 def _page2(rep):
     who = "Pitt State" if rep.get("is_psu") else "games vs PSU only"
-    usage_note = ("Counts from the pitcher's side (behind = more balls than strikes). "
+    usage_note = (count_side_note(rep) + " "
                   + ("Fall games and intrasquads." if rep.get("is_psu") else
                      "Only the games he pitched against us -- read it as how he attacked our lineup, not his whole season."))
     return f"""

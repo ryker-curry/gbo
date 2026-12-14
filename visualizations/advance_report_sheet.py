@@ -189,7 +189,8 @@ def _count_hand_table(prof):
                        f' <span class="small muted">({c["n"]})</span></td>')
         rows.append(f"<tr><td>{label}</td>{''.join(tds)}</tr>")
     return ('<table class="ch"><tr><th>Count</th><th>vs RHH</th><th>vs LHH</th></tr>' + "".join(rows) + "</table>"
-            '<div class="small muted">Top pitch and how often · red = 70%+ (sit on it) · gray = under 10 pitches.</div>')
+            '<div class="small muted">Ahead / behind = the hitter\'s count (ahead = more balls than strikes). '
+            'Top pitch and how often · red = 70%+ (sit on it) · gray = under 10 pitches.</div>')
 
 
 def _pitcher_page(p, damage=None):

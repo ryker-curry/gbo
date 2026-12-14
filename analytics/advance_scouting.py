@@ -318,7 +318,7 @@ def draft_points(prof, name="He", damage=None):
             pts.append((2.5, f"He steals strike one with the {f['top'].lower()} ({f['top_pct']:.0f}% of first pitches). "
                              f"Don't give it away -- be ready to ambush it or take it."))
     if b and b["n"] >= 6 and (b["fb"] or 0) >= 70:
-        pts.append((2.4, f"Behind in the count it's the fastball {b['fb']:.0f}% of the time -- sit on it in hitter's counts."))
+        pts.append((2.4, f"When you're ahead in the count it's the fastball {b['fb']:.0f}% of the time -- sit on it."))
     if t and t["n"] >= 6:
         line = f"With two strikes it's the {t['top'].lower()} ({t['top_pct']:.0f}%)"
         if (t["ball"] or 0) >= 45:
@@ -418,7 +418,10 @@ def draft_series_plan(rep):
 # self-scout and the post-series check.
 # =====================================================================
 
-COUNT_ROWS = [("0-0", "First pitch"), ("ahead", "Ahead"), ("even", "Even"), ("behind", "Behind"), ("two", "2 strikes")]
+# Dec 13 2026, Ryker: these rows are on THEIR pitcher's page, which our hitters read, so the
+# labels are the hitter's count (Ahead = more balls than strikes). The keys stay pitcher-side
+# ("ahead" = pitcher ahead, see _count_key) -- only the words and row order are the hitter's.
+COUNT_ROWS = [("0-0", "First pitch"), ("behind", "Ahead"), ("even", "Even"), ("ahead", "Behind"), ("two", "2 strikes")]
 MIN_CELL_PITCHES = 10
 PREDICTABLE_PCT = 70
 MIN_HITTER_PAS = 8
