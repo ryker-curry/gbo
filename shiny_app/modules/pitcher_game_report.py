@@ -2624,6 +2624,27 @@ def pitcher_game_report_server(input, output, session, app_state):
                                                      zoom=True, show_intended=True), width=460, height=460)
                      if located else ui.p("No pitch locations charted for this at-bat.", class_="text-muted small"))
             who = (name or "Unknown hitter") + (f" ({hand}HH)" if hand in ("R", "L") else "")
+            # Dec 13 2026, Ryker (At-Bats tab order): the replay sits right under the
+            # at-bat story and opens on this at-bat -- on the pitch picked below if it's
+            # in this at-bat, else its first pitch. Read with isolate so stepping pitch
+            # to pitch doesn't rebuild the replay; only a new at-bat does.
+            with reactive.isolate():
+                cur_sel = input.selected_pitch_id() if "selected_pitch_id" in input else None
+            ab_ids = [str(x.game_pitch_id) for x in pa]
+            start_id = int(cur_sel) if cur_sel in ab_ids else pa[0].game_pitch_id
+            try:
+                own_pitches = sorted(get_pitching_pitches(db, int(input.pitcher_select()), game_id=int(input.game_select())),
+                                     key=lambda gp: gp.pitch_sequence)
+                pitcher = db.query(Player).filter(Player.player_id == int(input.pitcher_select())).first()
+                replay_block = pitch_replay.replay_ui(
+                    pitch_replay.build_payload(db, own_pitches, pitcher), start_id=start_id,
+                    caption="Prev / Next step through his whole outing in order.",
+                    sync_input=session.ns("replay_pitch"),
+                )
+            except Exception:  # noqa: BLE001
+                import sys as _sys, error_log as _el
+                _el.record(*_sys.exc_info(), output_name="pitch_replay (game breakdown at-bat)")
+                replay_block = None
             return ui.div(
                 ui.div(ui.span("Hitter", class_="gbo-kpi-label"), ui.div(who, style="font-size:1.15rem;font-weight:700;"),
                        style="margin:6px 0 4px;"),
@@ -2631,6 +2652,7 @@ def pitcher_game_report_server(input, output, session, app_state):
                      style="margin-bottom:4px;"),
                 ui.p(f"Hit the spot on {sum(graded)} of {len(graded)} called pitches." if graded else
                      "No called spots recorded for this at-bat.", class_="text-muted small"),
+                replay_block,
                 ui.layout_columns(
                     ui.div(chart, style="text-align:center;"),
                     ui.div(ui_helpers.render_dict_table(rows),
@@ -2964,32 +2986,15 @@ def pitcher_game_report_server(input, output, session, app_state):
                                      f"  (his pitch #{own_idx})")
                     break
 
-            # Dec 2026, Ryker: animated pitch replay (pitch_replay.py) on the
-            # picked pitch; Prev/Next walk his whole outing client-side. A
-            # replay problem never takes the rest of the card down with it.
-            try:
-                replay_block = pitch_replay.replay_ui(
-                    pitch_replay.build_payload(db, own_pitches, pitcher), start_id=p.game_pitch_id,
-                    caption="Prev / Next step through his whole outing in order.",
-                    sync_input=session.ns("replay_pitch"),
-                )
-            except Exception:  # noqa: BLE001
-                import sys as _sys, error_log as _el
-                _el.record(*_sys.exc_info(), output_name="pitch_replay (game breakdown)")
-                replay_block = None
-
+            # Dec 13 2026, Ryker: the replay moved up under the at-bat story (it
+            # already shows the zone, velo and result), so this card keeps only what
+            # the replay doesn't: count, miss distance/direction and the result notes.
+            # location_block is still built above but no longer shown here.
             return ui.div(
                 ui.hr(),
                 ui.p(ui.strong(pitch_heading)),
-                replay_block,
-                ui.layout_columns(
-                    location_block,
-                    ui.div(
-                        summary_block,
-                        ui.p(" · ".join(result_bits), class_="text-muted small", style="margin-top:12px;"),
-                    ),
-                    col_widths=[5, 7],
-                ),
+                summary_block,
+                ui.p(" · ".join(result_bits), class_="text-muted small", style="margin-top:12px;"),
             )
         finally:
             db.close()

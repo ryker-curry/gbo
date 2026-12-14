@@ -447,6 +447,8 @@ PITCH_REPLAY_CSS = r"""
 .gbo-rp-stat .v small{font-size:.7rem;color:#a8a294;margin-left:2px;font-weight:500}
 .gbo-rp-ctx{font-size:.8rem;color:#a8a294;margin-top:6px;line-height:1.45}.gbo-rp-ctx b{color:#FFFDE5}
 .gbo-rp-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+/* Dec 13 2026, Ryker: pitch data sits under the animation so it's on screen while it plays -- compact tiles */
+.gbo-rp-card .gbo-rp-stats{margin-top:8px;gap:5px}.gbo-rp-card .gbo-rp-stat{padding:4px 7px}.gbo-rp-card .gbo-rp-stat .v{font-size:1rem;margin-top:1px}
 @media(max-width:520px){.gbo-rp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gbo-rp-view{display:none}}
 .gbo-rp-note{font-size:.7rem;color:#8d877b;margin-top:6px}
 .gbo-rp-sub{font-size:.72rem;color:#a8a294;margin-top:2px;line-height:1.3}
@@ -652,7 +654,11 @@ function Zone(cv){
     c.strokeStyle='#5c5650';c.lineWidth=1;
     for(let i=1;i<3;i++){c.beginPath();c.moveTo(X(-ZHW+i*CW),Z(ZT));c.lineTo(X(-ZHW+i*CW),Z(ZB));c.stroke();c.beginPath();c.moveTo(X(-ZHW),Z(ZB+i*CH));c.lineTo(X(ZHW),Z(ZB+i*CH));c.stroke();}
     c.strokeStyle='#a8a294';c.lineWidth=2;c.strokeRect(Math.min(X(-ZHW),X(ZHW)),Z(ZT),2*ZHW*sc,(ZT-ZB)*sc);
-    c.fillStyle='#3a3633';c.beginPath();c.moveTo(X(-ZHW),oz+18);c.lineTo(X(ZHW),oz+18);c.lineTo(X(ZHW),oz+26);c.lineTo(X(0),oz+34);c.lineTo(X(-ZHW),oz+26);c.closePath();c.fill();
+    // home plate: point faces the catcher. Catcher view = point toward you (down); pitcher view = point away (up).
+    c.fillStyle='#3a3633';c.beginPath();
+    if(view==='pitcher'){c.moveTo(X(-ZHW),oz+34);c.lineTo(X(ZHW),oz+34);c.lineTo(X(ZHW),oz+26);c.lineTo(X(0),oz+18);c.lineTo(X(-ZHW),oz+26);}
+    else{c.moveTo(X(-ZHW),oz+18);c.lineTo(X(ZHW),oz+18);c.lineTo(X(ZHW),oz+26);c.lineTo(X(0),oz+34);c.lineTo(X(-ZHW),oz+26);}
+    c.closePath();c.fill();
     const bs=batSide(P,p)==='L'?1:-1;
     c.fillStyle='#6b645d';c.font='600 20px system-ui,sans-serif';c.textAlign='center';c.fillText(batSide(P,p)+'HH',X(bs*1.45),Z(2.5));
     c.font='500 14px system-ui,sans-serif';c.fillStyle='#5c5650';
@@ -700,6 +706,7 @@ function build(el,P,list,startIdx,onClose,onPick){
      <div class="gbo-rp-tll">${(HIT(P)?H_PHASES:PHASES).map(x=>`<span>${x}</span>`).join('')}</div>
      <div class="gbo-rp-bar"><button type="button" class="on" data-a="play">Pause</button><button type="button" data-a="prev">Prev pitch</button><button type="button" data-a="next">Next pitch</button>
        <span class="gbo-rp-cnt"></span><div class="gbo-rp-sp">${[.25,.5,1].map(s=>`<button type="button" data-s="${s}" class="${s===.5?'on':''}">${s}x</button>`).join('')}</div></div>
+     <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
    </div>
    <div class="gbo-rp-card"><div class="gbo-rp-head"><span class="gbo-rp-lbl">Zone</span><span><button type="button" data-v="pitcher" class="on">Pitcher view</button> <button type="button" data-v="catcher">Catcher view</button></span></div>
      <canvas width="600" height="560"></canvas>
@@ -711,7 +718,6 @@ function build(el,P,list,startIdx,onClose,onPick){
      <div class="gbo-rp-note">${HIT(P)?'In the zone = GBO strike zone (17 in wide, 1.5 to 3.5 ft). Chase = swung at a pitch outside it; in-zone take = took a pitch inside it.':"Hit the spot = in the called box or within 6 in (Zone Execution rule). The mitt marks the call; the catcher's actual setup isn't tracked."}</div>
    </div>
   </div>
-  <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
   <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated, and so is the timeline's tempo (Stance through Swing / Take), not his measured timing yet. The tick marks the pitcher's release.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
   const cvs=el.querySelectorAll('canvas'), drawS=Scene(cvs[0]), drawZ=Zone(cvs[1]);
   const $=s=>el.querySelector(s), phaseEl=$('.gbo-rp-phase'), tl=[...el.querySelectorAll('.gbo-rp-tl div')];
@@ -782,7 +788,9 @@ function picker(id){
     const sc=78,ox=220,oz=430,f=view==='pitcher'?-1:1,X=x=>ox+f*x*sc,Z=z=>oz-z*sc,list=shown();
     let h=`<rect x="${Math.min(X(-ZHW),X(ZHW))}" y="${Z(ZT)}" width="${2*ZHW*sc}" height="${(ZT-ZB)*sc}" fill="none" stroke="#a8a294" stroke-width="2"/>`;
     for(let i=1;i<3;i++){const gx=X(-ZHW+i*2*ZHW/3),gz=Z(ZB+i*(ZT-ZB)/3);h+=`<line x1="${gx}" y1="${Z(ZT)}" x2="${gx}" y2="${Z(ZB)}" stroke="#4a4540"/><line x1="${X(-ZHW)}" y1="${gz}" x2="${X(ZHW)}" y2="${gz}" stroke="#4a4540"/>`;}
-    h+=`<path d="M${X(-ZHW)} ${oz+10} L${X(ZHW)} ${oz+10} L${X(ZHW)} ${oz+16} L${X(0)} ${oz+22} L${X(-ZHW)} ${oz+16}Z" fill="#3a3633"/>`;
+    h+=view==='pitcher'   // plate point faces the catcher: up the screen from the pitcher's side, down from the catcher's
+      ?`<path d="M${X(-ZHW)} ${oz+22} L${X(ZHW)} ${oz+22} L${X(ZHW)} ${oz+16} L${X(0)} ${oz+10} L${X(-ZHW)} ${oz+16}Z" fill="#3a3633"/>`
+      :`<path d="M${X(-ZHW)} ${oz+10} L${X(ZHW)} ${oz+10} L${X(ZHW)} ${oz+16} L${X(0)} ${oz+22} L${X(-ZHW)} ${oz+16}Z" fill="#3a3633"/>`;
     h+=`<text x="12" y="${oz+30}" fill="#6b645d" font-size="11">${view==='pitcher'?'1B side':'3B side'}</text><text x="428" y="${oz+30}" fill="#6b645d" font-size="11" text-anchor="end">${view==='pitcher'?'3B side':'1B side'}</text>`;
     list.forEach((p,i)=>{const x=clamp(X(p.ax),6,434),z=clamp(Z(p.az),6,454);
       h+=`<circle class="dot" data-i="${i}" cx="${x.toFixed(1)}" cy="${z.toFixed(1)}" r="8" fill="${esc(p.col||'#ccc')}" fill-opacity=".85" stroke="${p.hit===false?'#FFFDE5':'#141312'}" stroke-width="${p.hit===false?1.6:1}"><title>${esc(p.pt)} · ${p.b!=null?p.b+'-'+p.s:''} · ${esc(p.out||'')}</title></circle>`;});
