@@ -252,7 +252,7 @@ def research_project_server(input, output, session, app_state):
                    class_="table-responsive"),
         )
 
-    @render.download(filename=lambda: f"gbo_research_dataset_{dt.date.today().isoformat()}.csv")
+    @render.download_button(filename=lambda: f"gbo_research_dataset_{dt.date.today().isoformat()}.csv")
     def rp_csv():
         req(_staff())
         yield ra.to_csv(_ds())

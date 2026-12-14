@@ -303,7 +303,7 @@ def players_server(input, output, session, app_state):
         finally:
             db.close()
 
-    @render.download(filename="gbo_roster.csv")
+    @render.download_button(filename="gbo_roster.csv")
     def download_roster():
         db = get_session()
         try:

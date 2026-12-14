@@ -1612,7 +1612,6 @@ def pitcher_profile_server(input, output, session, app_state):
             if game_pitches:
                 baselines = _team_command_plus_baselines(db)
                 cmd_view_pitches = command_metrics.game_pitches_command_view(game_pitches, player.throws)
-                cmd_scorecard = command_metrics.session_command_scorecard(cmd_view_pitches)
                 command_plus_value = None
                 if baselines["pooled"][2] >= command_metrics.MIN_BASELINE_PITCHES:
                     command_plus_value = command_metrics.session_command_plus(cmd_view_pitches, baselines)
@@ -1625,10 +1624,6 @@ def pitcher_profile_server(input, output, session, app_state):
                 if len(team_pitching_lines) >= performance_score.MIN_BASELINE_PLAYERS:
                     results_baseline = performance_score.team_pitcher_results_baseline(team_pitching_lines)
                     results_score = performance_score.pitcher_results_score(pitcher_results_line, results_baseline)
-
-                performance_value = performance_score.combine_pitcher_performance(
-                    stuff_plus_value, location_plus_value, command_plus_value, arsenal_pitching_value, results_score,
-                )
 
                 sections.append(ui.hr())
                 # Nov 2026 (Ryker: remove the overall grades): the five

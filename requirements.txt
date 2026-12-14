@@ -22,7 +22,7 @@ boto3>=1.34
 # Shiny for Python UI (migration target -- see shiny_app/). streamlit
 # above stays until the migration is complete and the Streamlit app.py
 # + pages/ are retired; the two UIs run side by side until then.
-shiny>=1.0
+shiny>=1.10  # render.download_button (render.download is deprecated)
 shinywidgets>=0.3
 # Renders plotly figures to static PNGs for shiny_app/bucket_display.py
 # (decorative charts -- score rings, bar charts -- embedded as <img>
