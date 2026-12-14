@@ -142,7 +142,9 @@ def test_connect_link(db, seeded):
         db.commit()
 
 
-def test_nav_has_recovery_board():
+def test_nav_has_recovery_board(monkeypatch):
+    # Full sidebar (stats-only mode off) -- stats-only hides these pages on purpose.
+    monkeypatch.setenv("GBO_STATS_ONLY", "off")
     import nav
     for role in ("Head Coach", "Sports Scientist", "Athletic Trainer", "Strength Coach", "Data Analyst", "Administrator"):
         keys = {pg.key for s in nav.build_nav_sections(role, None, True) for pg in s.pages}

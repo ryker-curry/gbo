@@ -581,7 +581,7 @@ def hitter_game_report_server(input, output, session, app_state):
     @render.ui
     def report_detail():
         """Per-tab blocks under the game line (Dec 2026): situational on
-        Approach; batted-ball profile on Batted Balls; Research > Approach
+        Approach; batted-ball profile on Batted Balls; Full views > Approach
         (full) adds the discipline tiles, count leverage and zone tiers."""
         if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
             return None

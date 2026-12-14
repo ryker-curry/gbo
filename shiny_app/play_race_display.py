@@ -1,6 +1,6 @@
 """
 GBO -- Play Race display (Dec 2026, Ryker). Shared by the Running Game page
-and the Play Races Research view on both Game Breakdown pages.
+and the Play Races view (Full views menu) on both Game Breakdown pages.
 Math + sample plays: analytics/play_race.py.
 
 The diagram is one plotly figure with a frame every 0.05 s and a scrubber

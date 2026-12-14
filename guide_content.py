@@ -52,8 +52,8 @@ GUIDE = [
         "key": "pitcher_profile", "title": "Pitcher Deep Dive", "who": "pitchers",
         "pages": ["Pitcher Deep Dive", "My Pitcher Deep Dive"],
         "shows": "Everything about a pitcher in one place, in five tabs: Summary, Arsenal, Command, Approach and "
-                 "Trends. Filter by season, one game, pitch type or opponent. Research holds the full-length, "
-                 "research-grade views (Overview grades, Metrics, Zone, Count Leverage, Seam Shift and more).",
+                 "Trends. Filter by season, one game, pitch type or opponent. Full views holds the full-length "
+                 "versions (Overview grades, Metrics, Zone, Count Leverage, Seam Shift and more).",
         "use": [
             "Summary: the coach's short version (best pitch, what's working, what to work on) and his key numbers "
             "ranked against our staff.",
@@ -122,7 +122,7 @@ GUIDE = [
     {
         "key": "hitter_profile", "title": "Hitter Deep Dive", "who": "hitters", "pages": ["Hitter Deep Dive", "My Hitter Deep Dive"],
         "shows": "Everything about a hitter in five tabs: Summary, Approach, Matchups, Contact and Trends, filtered by "
-                 "dates, pitch type seen and opponent. Research holds the full-length views (Overview with the D2 plus "
+                 "dates, pitch type seen and opponent. Full views holds the full-length versions (Overview with the D2 plus "
                  "stats, Counts & Situations, Results by Pitch Shape, Contact Quality by Zone and more).",
         "use": [
             "Summary: the coach summary (staff only) -- key numbers vs D2, what's working, what to work on -- then the "
@@ -462,7 +462,7 @@ GUIDE += [
     },
     {
         "key": "running_game", "title": "Running Game Timing", "who": "all",
-        "pages": ["Running Game", "Pitcher Deep Dive"],
+        "pages": ["Running Game", "Pitcher Deep Dive", "Pitcher Game Breakdown", "Hitter Game Breakdown"],
         "shows": "Timed automatically from AWRE game video. Hold = from coming set to the first move. Time to release = "
                  "first move to the ball leaving his hand. Time to plate = time to release plus ball flight to the "
                  "catcher (flight estimated until SmartPark velo is in). Tempo = median time from one release to the "

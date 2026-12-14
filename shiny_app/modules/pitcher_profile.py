@@ -618,7 +618,7 @@ def _arsenal_tab_table(bundle, game_pitches, rapsodo_pitches, player):
 @module.ui
 def pitcher_profile_ui():
     return ui.div(
-        ui_helpers.page_header("Pitcher Deep Dive", "One pitcher, five tabs. Research has the full-length views.", actions=ui_helpers.how_to_link("pitcher_profile")),
+        ui_helpers.page_header("Pitcher Deep Dive", "One pitcher, five tabs. Full views has the full-length versions.", actions=ui_helpers.how_to_link("pitcher_profile")),
         ui.output_ui("pp_player_picker"),
         ui.output_ui("pp_filters"),
         # Sept 2026, Ryker: a "View" dropdown instead of every section
@@ -742,8 +742,8 @@ def pitcher_profile_server(input, output, session, app_state):
         if sel not in flat:
             sel = None
         return ui.div(
-            ui.input_select("pp_research", "Research view", choices=choices, selected=sel, width="340px"),
-            ui.p("Full-length, research-grade views. The five tabs above are the short versions built for coaches.",
+            ui.input_select("pp_research", "Full view", choices=choices, selected=sel, width="340px"),
+            ui.p("Full-length views. The tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
         )
@@ -1068,7 +1068,7 @@ def pitcher_profile_server(input, output, session, app_state):
             with reactive.isolate():
                 cur = input.pp_tab() if "pp_tab" in input else None
             choices = dict(PP_TABS)
-            choices["research"] = "Research"
+            choices["research"] = "Full views"
             pending = _take_pending_view()
             if pending is not None:
                 pending = _OLD_TO_TAB.get(pending, pending)

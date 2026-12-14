@@ -2858,61 +2858,9 @@ def pitcher_game_report_server(input, output, session, app_state):
             has_intended = p.intended_plate_x is not None and p.intended_plate_z is not None
             has_actual = p.actual_plate_x is not None and p.actual_plate_z is not None
 
-            # Batter for this specific pitch (Sept 2026, Ryker: "have a
-            # batter graphic based on the hitter that was up"). Hand comes
-            # from game_stats.get_batter_hands() -- the same canonical
-            # resolution the vs-RHH/vs-LHH splits elsewhere on this page
-            # already use, NOT the raw GamePitch.opponent_hand column
-            # (wrong for three-squad intrasquad pitches, see that
-            # function's own docstring). Name resolution mirrors its
-            # same batter_id convention (our_player_id is the batter when
-            # is_our_team_batting is True -- reachable here for a
-            # two-squad intrasquad game where THIS pitcher is tracked as
-            # the "opponent" side while our own roster batted;
-            # opponent_our_player_id otherwise, else a named
-            # external-opponent OpponentPlayer row) so the name and hand
-            # always describe the same person; falls back to hand-only
-            # when no name is on file (a real opponent tracked by hand
-            # alone, per OpponentPlayer's own docstring).
-            batter_hand = get_batter_hands(db, [p]).get(p.game_pitch_id)
-            batter_id = p.our_player_id if p.is_our_team_batting else p.opponent_our_player_id
-            batter_name = None
-            if batter_id is not None:
-                batter_player = db.query(Player).filter(Player.player_id == batter_id).first()
-                if batter_player is not None:
-                    batter_name = f"{batter_player.first_name} {batter_player.last_name}"
-            elif p.opponent_player_id is not None:
-                opp_player = db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id == p.opponent_player_id).first()
-                if opp_player is not None:
-                    batter_name = opp_player.player_name
-            if batter_name and batter_hand:
-                batter_caption = f"vs. {batter_name} ({batter_hand})"
-            elif batter_name:
-                batter_caption = f"vs. {batter_name}"
-            elif batter_hand:
-                batter_caption = f"vs. {batter_hand}HH"
-            else:
-                batter_caption = None
-
-            if has_intended:
-                location_fig = _pitch_location_figure(
-                    intended_x=float(p.intended_plate_x), intended_z=float(p.intended_plate_z),
-                    actual_x=float(p.actual_plate_x) if has_actual else None,
-                    actual_z=float(p.actual_plate_z) if has_actual else None,
-                    color=color_for_pitch_label(label),
-                    batter_hand=batter_hand,
-                )
-                location_block = ui.div(
-                    ui.p("Location", style="font-weight:700; text-align:center;"),
-                    chart_helpers.fig_to_img(location_fig, width=450, height=450),
-                    ui.p(batter_caption, class_="text-muted small", style="text-align:center;") if batter_caption else None,
-                )
-            else:
-                location_block = ui.div(
-                    ui.p("Location", style="font-weight:700; text-align:center;"),
-                    ui.p("Not located yet.", class_="text-muted small", style="text-align:center;"),
-                    ui.p(batter_caption, class_="text-muted small", style="text-align:center;") if batter_caption else None,
-                )
+            # Dec 13 2026: the per-pitch location chart and its batter caption were
+            # dropped from this card (the replay above shows the zone), so they're
+            # no longer built -- saves a chart render and two lookups per pitch.
 
             # Trimmed from the full Rapsodo readout down to Velocity plus
             # command/outcome context (Ryker, Sept 2026: "instead of
@@ -2989,7 +2937,6 @@ def pitcher_game_report_server(input, output, session, app_state):
             # Dec 13 2026, Ryker: the replay moved up under the at-bat story (it
             # already shows the zone, velo and result), so this card keeps only what
             # the replay doesn't: count, miss distance/direction and the result notes.
-            # location_block is still built above but no longer shown here.
             return ui.div(
                 ui.hr(),
                 ui.p(ui.strong(pitch_heading)),

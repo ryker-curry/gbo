@@ -20,7 +20,9 @@ def test_admin_keeps_full_sidebar():
     # tests/test_player_landing.py.
 
 
-def test_every_other_staff_role_is_short():
+def test_every_other_staff_role_is_short(monkeypatch):
+    # Full sidebar (stats-only mode off) -- stats-only hides these pages on purpose.
+    monkeypatch.setenv("GBO_STATS_ONLY", "off")
     for role, spec in STAFF:
         core = nav.simple_sidebar_groups(role)
         assert core is not None, role
@@ -30,13 +32,17 @@ def test_every_other_staff_role_is_short():
         assert len(allowed - shown) > 0  # the rest goes to More tools, nothing lost
 
 
-def test_coach_sidebar_matches_plan():
+def test_coach_sidebar_matches_plan(monkeypatch):
+    # Full sidebar (stats-only mode off) -- stats-only hides these pages on purpose.
+    monkeypatch.setenv("GBO_STATS_ONLY", "off")
     core = dict(nav.simple_sidebar_groups("Coach"))
     assert "game_tracking" not in {k for keys in core.values() for k in keys}  # Ryker: More tools
     assert core["Players"] == ["roster", "player_profile", "exit_report", "player_types", "arm_care"]  # Oct 2026: exit meetings
 
 
-def test_profile_link_pages_exist_for_coaches():
+def test_profile_link_pages_exist_for_coaches(monkeypatch):
+    # Full sidebar (stats-only mode off) -- stats-only hides these pages on purpose.
+    monkeypatch.setenv("GBO_STATS_ONLY", "off")
     titles = {p.title for s in nav.build_nav_sections("Coach", "Pitching", False) for p in s.pages}
     for _bid, _label, title, _need in profile_links.ALL_LINKS:
         assert title in titles, title

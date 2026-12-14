@@ -23,7 +23,9 @@ def test_sections_complete():
         assert s["shows"] and s["use"] and s["good"]
 
 
-def test_section_pages_exist():
+def test_section_pages_exist(monkeypatch):
+    # Full sidebar (stats-only mode off) -- stats-only hides these pages on purpose.
+    monkeypatch.setenv("GBO_STATS_ONLY", "off")
     titles = _all_titles()
     for s in guide_content.GUIDE:
         for t in s["pages"]:

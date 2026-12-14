@@ -186,7 +186,7 @@ def _my_player(db, app_state):
 @module.ui
 def hitter_profile_ui():
     return ui.div(
-        ui_helpers.page_header("Hitter Deep Dive", "One hitter, five tabs. Research has the full-length views.", actions=ui_helpers.how_to_link("hitter_profile")),
+        ui_helpers.page_header("Hitter Deep Dive", "One hitter, five tabs. Full views has the full-length versions.", actions=ui_helpers.how_to_link("hitter_profile")),
         ui.output_ui("hp_player_picker"),
         ui.output_ui("hp_filters"),
         # Sept 2026, Ryker: a "View" dropdown instead of every section
@@ -253,9 +253,9 @@ def hitter_profile_server(input, output, session, app_state):
             cur = input.hp_research() if "hp_research" in input else None
         flat = {k for g in _RESEARCH.values() for k in g}
         return ui.div(
-            ui.input_select("hp_research", "Research view", choices=_RESEARCH,
+            ui.input_select("hp_research", "Full view", choices=_RESEARCH,
                             selected=cur if cur in flat else None, width="340px"),
-            ui.p("Full-length, research-grade views. The five tabs above are the short versions built for coaches.",
+            ui.p("Full-length views. The tabs above are the short versions built for coaches.",
                  class_="text-muted small", style="margin-top:-6px;"),
             style="margin-top:12px;",
         )
@@ -427,7 +427,7 @@ def hitter_profile_server(input, output, session, app_state):
             with reactive.isolate():
                 cur = input.hp_tab() if "hp_tab" in input else None
             choices = dict(HP_TABS)
-            choices["research"] = "Research"
+            choices["research"] = "Full views"
             return ui.div(
                 ui.tags.style(PP_TAB_CSS),
                 ui.hr(),
@@ -1942,7 +1942,7 @@ def hitter_profile_server(input, output, session, app_state):
                 return ui.div(
                     ui.p(ui.strong("Spray chart"), style="margin-bottom:0;"),
                     ui.p("Every ball in play where it landed -- hits are solid dots, outs are open rings. Hits-only "
-                         "and infield slice views: Research > Spray & Infield Slice.", class_="text-muted small"),
+                         "and infield slice views: Full views > Spray & Infield Slice.", class_="text-muted small"),
                     output_widget("hp_all_bip_widget"),
                 )
             return ui.div(

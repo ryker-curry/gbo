@@ -5,7 +5,7 @@ defense clock (contact -> glove -> exchange -> release -> throw -> catch) raced
 against the runner clock (first step -> bag), and the margin.
 
 Decisions (AskUserQuestion, Dec 11 2026):
-  - Lives on the staff Running Game page and as a Research view on both
+  - Lives on the staff Running Game page and as a Full views option on both
     Game Breakdown pages.
   - Plays: infield grounders to 1B, double plays, stolen bases, bunts /
     slow rollers.
