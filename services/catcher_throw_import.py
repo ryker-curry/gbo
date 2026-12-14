@@ -122,7 +122,9 @@ def from_timer_rows(rows):
                   "flag": ""}
         pfm, rfm, mitt, bag = _mark(r, "pfm"), _mark(r, "rfm"), _mark(r, "mitt"), _mark(r, "bag")
         res = (r.get("result") or "").strip().lower()
-        result = "out" if res in ("cs", "out (pickoff)", "picked off") else ("safe" if res in ("sb", "safe (pickoff)", "safe back") else "")
+        # plain "out" / "safe" too, so a hand-typed result is never silently dropped (Dec 13 2026)
+        result = ("out" if res in ("cs", "out", "out (pickoff)", "picked off")
+                  else ("safe" if res in ("sb", "safe", "safe (pickoff)", "safe back") else ""))
         if typ == "throw":
             kind = (r.get("kind") or "").lower()
             ttype = "throwdown" if "between" in kind else ("pickoff" if "pickoff" in kind else "steal")

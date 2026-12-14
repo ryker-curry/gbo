@@ -205,7 +205,7 @@ def score_day(swings, focus_metrics, his_history, team_history=None):
         k = m.get("key")
         if k not in METRICS:
             continue
-        w = float(m.get("weight") or 1)
+        w = float(m["weight"]) if m.get("weight") is not None else 1.0   # 0 = switched off, not "missing"
         past = [b.get(k) for b in base_rows if b.get(k) is not None]
         sc = metric_score(k, today.get(k), past) if batted >= MIN_BALLS else None
         label, unit = METRICS[k][0], METRICS[k][1]

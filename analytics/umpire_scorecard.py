@@ -211,6 +211,10 @@ def umpire_tendencies(pitches: pd.DataFrame, umpire_id) -> pd.DataFrame:
       n_off / n_on   pitches behind each number
     """
     called = prepare_called_pitches(pitches)
+    if called.empty:   # no called pitches yet (new umpire, untracked game): every edge, nothing behind it
+        return pd.DataFrame([{"edge": e, "expands_rate": np.nan, "expands_vs_avg": np.nan, "expands_z": 0.0, "n_off": 0,
+                              "squeezes_rate": np.nan, "squeezes_vs_avg": np.nan, "squeezes_z": 0.0, "n_on": 0}
+                             for e in ("top", "bottom", "inside", "outside")]).set_index("edge")
     near = called[called["dist_in"].abs() <= TENDENCY_BAND_IN]
     off = near[near["dist_in"] > 0]
     on = near[near["dist_in"] <= 0]

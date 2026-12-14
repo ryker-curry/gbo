@@ -66,7 +66,7 @@ def _design_matrix(df: pd.DataFrame, umpire_levels=None):
         names.append(f"count_{g}"); penalties.append(RIDGE_LAMBDA)
 
     if umpire_levels is not None:
-        u = df["umpire_id"].to_numpy()
+        u = _ump_keys(df)
         for lvl in umpire_levels:
             cols.append((u == lvl).astype(float))
             names.append(f"ump_{lvl}"); penalties.append(UMPIRE_RIDGE_LAMBDA)
@@ -92,11 +92,18 @@ def _fit_logistic(X, y, penalties, iters=50):
     return beta
 
 
+def _ump_keys(df):
+    """Umpire ids as strings; a pitch with no umpire on file gets its own
+    "unknown" level (ridge-shrunk like the rest) instead of switching the
+    umpire adjustment off for every pitch (Dec 13 2026 fix)."""
+    return df["umpire_id"].astype(object).where(df["umpire_id"].notna(), "__unknown__").astype(str).to_numpy()
+
+
 def fit_called_strike_model(called: pd.DataFrame, adjust_for_umpire=True):
     """Fit P(called strike). `called` = output of prepare_called_pitches."""
     use_ump = (adjust_for_umpire and "umpire_id" in called.columns
-               and called["umpire_id"].notna().all())
-    levels = sorted(called["umpire_id"].unique()) if use_ump else None
+               and called["umpire_id"].notna().any())
+    levels = sorted(set(_ump_keys(called))) if use_ump else None
     X, names, pen = _design_matrix(called, levels)
     y = called["is_called_strike"].to_numpy(dtype=float)
     beta = _fit_logistic(X, y, pen)
