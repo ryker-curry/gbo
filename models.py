@@ -1342,9 +1342,12 @@ class OpponentLineupRestart(Base):
 
 
 class RunExpectancy(Base):
-    """Lookup table for run expectancy by (outs, bases, count) -- Ryker's
-    own real RE table (not a generic published one), keyed more finely
-    than the standard 24-state RE24 matrix since it includes the count.
+    """Lookup table for run expectancy by (outs, bases, count) -- 288
+    states, keyed more finely than the standard 24-state RE24 matrix
+    since it includes the count. Since Dec 15 2026 a D2-wide table built
+    from 2026 play-by-play of 3,677 D2 games across 11 conferences
+    (scripts/build_d2_run_env.py -> migrations/migrate_run_expectancy_d2wide.py;
+    was MIAA 2023-2026). Same games as game_stats.WOBA_WEIGHTS.
     Used to compute RE Before/RE After/Run Value on each GamePitch."""
     __tablename__ = "run_expectancy"
 

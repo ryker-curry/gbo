@@ -998,13 +998,20 @@ def compute_batted_ball_profile(pitches, bats=None):
     return result
 
 
-# Generic, commonly-cited linear weights for wOBA -- NOT season/park-
-# adjusted for a specific year or league. Good enough for a relative
-# read within one team's own games, not a claim of MLB-exact wOBA.
+# D2 linear weights for wOBA (Dec 15 2026, Ryker: "should we try and get
+# run expectancy and woba for a d2 rather than miaa? i think they need to
+# be the same"). Built by scripts/build_d2_run_env.py from 2026 box-score
+# play-by-play -- 3,677 D2-vs-D2 games across the 11 conferences, the same
+# games behind the run_expectancy table -- the standard way: each event's
+# average run value (RE after - RE before + runs) minus an out's, scaled
+# so league wOBA = league OBP (.399). Replaces the generic MLB set
+# (0.69/0.72/0.89/1.27/1.62/2.10). D2 outs cost more runs, so reaching
+# base is worth relatively more and a homer relatively less than in MLB.
 # IBB is always 0 in this formula -- GamePitch.ab_outcome has no
 # separate intentional-walk value (see compute_pitch_type_breakdown's
 # docstring), so every BB is treated as unintentional here too.
-WOBA_WEIGHTS = {"uBB": 0.69, "HBP": 0.72, "1B": 0.89, "2B": 1.27, "3B": 1.62, "HR": 2.10}
+WOBA_WEIGHTS = {"uBB": 0.83, "HBP": 0.86, "1B": 0.96, "2B": 1.28, "3B": 1.53, "HR": 1.70}
+WOBA_SCALE = 0.894  # wRAA = (wOBA - league wOBA) / WOBA_SCALE x PA (same D2 build)
 # MIAA-specific constant (Ryker's call, Aug 31 2026, replacing the old
 # generic MLB placeholder) -- derived the real way: FIP_constant =
 # league_era - ((13*HR + 3*(BB+HBP) - 2*K) / IP), computed from every

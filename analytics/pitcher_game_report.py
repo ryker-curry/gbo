@@ -27,10 +27,9 @@ Known approximations (clearly flagged, not silently guessed):
     distinction (no formal error-attribution model), so ERA here is
     really "runs-allowed average," not true ERA. Labeled as such
     everywhere it's shown.
-  - wOBA weights and the FIP constant are generic, commonly-cited
-    linear-weight values (see the constants below), NOT recalculated
-    for a specific season/league. Good enough for a relative read
-    within one team's own games; not a claim of MLB-exact wOBA.
+  - wOBA weights and the FIP constant are D2 values shared with the
+    rest of GBO (game_stats.WOBA_WEIGHTS / FIP_CONSTANT): weights from
+    2026 D2 play-by-play (Dec 2026), FIP constant from 2026 D2 totals.
 
 Zone-dependent stats (Zone Swings, Whiffs vs. Zone Whiffs, Chase%,
 Zone Whiff%, Execution Score/%) all depend on actual_plate_x/z, which
@@ -65,11 +64,8 @@ HIT_AB_OUTCOMES = {"1B", "2B", "3B", "HR"}
 XBH_AB_OUTCOMES = {"2B", "3B", "HR"}
 NON_AB_OUTCOMES = {"BB", "IBB", "HBP", "Sac Bunt", "Sac Fly"}  # excluded from the standard AB count, per the official scoring rule
 
-# Generic, commonly-cited linear weights -- NOT season/park-adjusted.
-# See module docstring. Kept as named constants (not inline magic
-# numbers) so they're easy to find and swap out later if Ryker gets a
-# real season-specific set from a source he trusts more.
-WOBA_WEIGHTS = {"uBB": 0.69, "HBP": 0.72, "1B": 0.89, "2B": 1.27, "3B": 1.62, "HR": 2.10}
+# wOBA weights: one D2 set for all of GBO (Dec 15 2026) -- see game_stats.WOBA_WEIGHTS.
+from game_stats import WOBA_WEIGHTS  # noqa: E402
 from game_stats import FIP_CONSTANT  # Oct 2026 audit: was a separate MLB 3.10 here; one constant (4.72, D2) everywhere
 from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 

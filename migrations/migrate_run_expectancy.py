@@ -1,4 +1,7 @@
 """
+SUPERSEDED (Dec 15 2026) by migrate_run_expectancy_d2wide.py -- running
+this now would put the old MIAA table back. Kept for history only.
+
 GBO — Migration: add Run Expectancy lookup table (MIAA Division II run
 expectancy, 2023-2026, keyed by outs/bases/count -- 288 states).
 

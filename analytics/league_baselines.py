@@ -26,7 +26,7 @@ SOURCE = "2026 D2: 136 teams / 11 conferences; MIAA: 13 teams"
 # Hitting (AVG/OBP/SLG as decimals, K%/BB% per plate appearance in percent)
 HITTING = {
     "D2":   {"AVG": 0.300, "OBP": 0.406, "SLG": 0.457, "K%": 17.1, "BB%": 11.6,
-             "ISO": 0.156, "BABIP": 0.348, "wOBA": 0.382},
+             "ISO": 0.156, "BABIP": 0.348, "wOBA": 0.405},
     "MIAA": {"AVG": 0.303, "OBP": 0.418, "SLG": 0.482, "K%": 16.4, "BB%": 12.7},
 }
 
@@ -79,8 +79,9 @@ def short(key, kind="hitting"):
 # better (hitter K%, ERA, WHIP, pitcher BB%, FIP) are flipped
 # (100 x league / player), the rest are 100 x player / league.
 # OPS+ uses the Baseball-Reference formula 100 x (OBP/lg + SLG/lg - 1).
-# GBO's wOBA uses its own fixed weights (game_stats.WOBA_WEIGHTS); the D2
-# wOBA above was computed from D2 totals with those same weights.
+# GBO's wOBA uses D2 linear weights (game_stats.WOBA_WEIGHTS, built from
+# 2026 D2 play-by-play, Dec 2026); the D2 wOBA above (.405) is D2 totals
+# with those same weights -- it sits at D2 OBP by construction.
 # D2 FIP = D2 ERA by construction (FIP_CONSTANT 4.72 in game_stats).
 # ---------------------------------------------------------------------------
 

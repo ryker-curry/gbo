@@ -26,7 +26,7 @@ Individual versions (Ryker's choices, Nov 23 2026):
   Hitter   a RISP PA = a plate appearance with a runner on 2nd or 3rd at
            any pitch of it. Runs = runs that scored on the play that
            ended it (a run on a steal / wild pitch mid-at-bat isn't his).
-           RISP RE24 = the run value he added in those PAs (MIAA run
+           RISP RE24 = the run value he added in those PAs (D2 run
            expectancy, game_pitches.run_value) -- the better read, since
            R/RISP PA credits a sac fly the same as a 3-run double.
 
