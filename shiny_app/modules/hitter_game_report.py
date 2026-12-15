@@ -216,6 +216,7 @@ def hitter_game_report_ui():
         ui_helpers.page_header("Hitter Game Breakdown", actions=ui_helpers.glossary_link("hgr_glossary", "Stats Glossary")),
         ui.output_ui("game_picker"),
         ui.output_ui("batter_picker"),
+        ui.output_ui("game_rating_card"),
         # Dec 2026: the game line stays on top of every tab.
         ui.output_ui("report_body"),
         ui.output_ui("hgr_tab_bar"),
@@ -1162,3 +1163,25 @@ def hitter_game_report_server(input, output, session, app_state):
             return ui_helpers.render_dict_table(rows)
         finally:
             db.close()
+
+    @render.ui
+    def game_rating_card():
+        """Dec 15 2026, Ryker: process / result stars for this game (staff only
+        until GBO_GAME_RATINGS_PLAYERS is on; players never see the tag)."""
+        import game_rating_display as grd
+        from analytics import game_rating
+        if not app_state.is_authenticated() or not grd.can_see(app_state.role_name()):
+            return None
+        req("game_select" in input and input.game_select())
+        req("batter_select" in input and input.batter_select())
+        db = get_session()
+        try:
+            game = db.query(Game).filter(Game.game_id == int(input.game_select())).first()
+            if game is None or game.season_id is None:
+                return None
+            pid = int(input.batter_select())
+            row = game_rating.player_game_rating(db, game, pid, "hitter")
+            avg = game_rating.season_average(db, game.season_id, pid, "hitter")
+        finally:
+            db.close()
+        return ui.div(grd.player_card(row, avg, "hitter", app_state.role_name()), style="margin:12px 0;")

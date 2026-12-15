@@ -22,7 +22,9 @@ from shiny import module, ui, render, reactive, req
 from sqlalchemy.orm import joinedload
 
 from database import get_session
-from models import Game, Season
+from models import Game, Season, Player
+from analytics import game_rating
+import game_rating_display as grd
 from analytics import team_report, player_report, hitter_report, league_baselines as lb
 from visualizations.meeting_report_sheet import render_sheet as render_pitcher_sheet
 from visualizations.hitter_report_sheet import render_sheet as render_hitter_sheet
@@ -59,6 +61,16 @@ def team_game_report_ui():
         ui.navset_tab(
             ui.nav_panel("Pitching", ui.output_ui("pitching")),
             ui.nav_panel("Hitting", ui.output_ui("hitting")),
+            # Dec 15 2026, Ryker: game ratings coach board (staff only, tags shown).
+            ui.nav_panel("Ratings", ui.div(
+                ui.div(
+                    ui.input_radio_buttons("rt_side", None, {"pitcher": "Pitchers", "hitter": "Hitters"}, inline=True),
+                    ui.input_select("rt_tag", None, {"all": "All tags", "Earned": "Earned", "Unlucky": "Unlucky",
+                                                     "Lucky": "Lucky", "Needs work": "Needs work"}, width="180px"),
+                    style="display:flex;gap:20px;flex-wrap:wrap;align-items:center;margin-top:12px;",
+                ),
+                ui.output_ui("ratings"),
+            )),
             id="side",
         ),
     )
@@ -316,3 +328,27 @@ def team_game_report_server(input, output, session, app_state):
             return ui.div(ui.HTML(render_hitter_sheet(rep, None)), style="padding:8px 0 24px;overflow-x:auto;")
         finally:
             db.close()
+
+    @render.ui
+    def ratings():
+        """Dec 15 2026: every player's process / result stars for one game, best first."""
+        games, label, single = _scope()
+        if single is None:
+            return ui_helpers.empty_state("Ratings are per game -- pick Show: Game above.")
+        side = input.rt_side()
+        db = get_session()
+        try:
+            game = db.query(Game).filter(Game.game_id == single.game_id).first()
+            if game is None or game.season_id is None:
+                return ui_helpers.empty_state("This game isn't in a season yet, so it can't be rated.")
+            data = game_rating.game_ratings(db, game)
+            rows = data["pitchers" if side == "pitcher" else "hitters"]
+            ids = [r["player_id"] for r in rows]
+            names = {p.player_id: f"{p.first_name} {p.last_name}"
+                     for p in db.query(Player).filter(Player.player_id.in_(ids)).all()} if ids else {}
+        finally:
+            db.close()
+        return ui.div(
+            grd.coach_board(rows, names, side, input.rt_tag()),
+            grd.board_legend(),
+        )

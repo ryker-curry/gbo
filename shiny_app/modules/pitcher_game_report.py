@@ -790,6 +790,7 @@ def pitcher_game_report_ui():
         ui.output_ui("game_picker"),
         ui.output_ui("staff_totals_section"),
         ui.output_ui("pitcher_picker"),
+        ui.output_ui("game_rating_card"),
         ui.output_ui("report_body"),
         # Everything below is one of the "View" dropdown's sections --
         # each of these render.ui functions gates itself on
@@ -2943,3 +2944,25 @@ def pitcher_game_report_server(input, output, session, app_state):
             )
         finally:
             db.close()
+
+    @render.ui
+    def game_rating_card():
+        """Dec 15 2026, Ryker: process / result stars for this game (staff only
+        until GBO_GAME_RATINGS_PLAYERS is on; players never see the tag)."""
+        import game_rating_display as grd
+        from analytics import game_rating
+        if not app_state.is_authenticated() or not grd.can_see(app_state.role_name()):
+            return None
+        req("game_select" in input and input.game_select())
+        req("pitcher_select" in input and input.pitcher_select())
+        db = get_session()
+        try:
+            game = db.query(Game).filter(Game.game_id == int(input.game_select())).first()
+            if game is None or game.season_id is None:
+                return None
+            pid = int(input.pitcher_select())
+            row = game_rating.player_game_rating(db, game, pid, "pitcher")
+            avg = game_rating.season_average(db, game.season_id, pid, "pitcher")
+        finally:
+            db.close()
+        return ui.div(grd.player_card(row, avg, "pitcher", app_state.role_name()), style="margin:12px 0;")
