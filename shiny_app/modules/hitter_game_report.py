@@ -18,8 +18,9 @@ silently dropped, still worth surfacing to the user in the UI):
     split -- documented convention, not Ryker-confirmed to the inch.
   - Switch-hitters (bats == 'S') and batters with no bats on file get
     side-neutral Left/Center/Right Field labels instead of Pull/Oppo.
-  - Barrel %/Hard-Contact % use the coach's own live contact_quality
-    call, not a measured Statcast Barrel (GBO has no exit-velo radar).
+  - Barrel %/Hard-Contact %: Statcast (exit velo + launch angle) on
+    SmartPark balls, the coach's live contact call on earlier seasons
+    (batted_ball.py, Dec 14 2026).
 """
 
 from shiny import module, ui, render, reactive, req

@@ -32,6 +32,13 @@ STAT_META = [
     ("OPS+", "OPS+", True, "int"), ("wOBA+", "wOBA+", True, "int"), ("AVG+", "AVG+", True, "int"),
     ("OBP+", "OBP+", True, "int"), ("SLG+", "SLG+", True, "int"), ("ISO+", "ISO+", True, "int"),
     ("K%+", "K%+", True, "int"), ("BB%+", "BB%+", True, "int"), ("BABIP+", "BABIP+", True, "int"),
+    # Dec 14 2026, Ryker: D2 percentile -- where he ranks among the 1,655 D2
+    # hitters with 50+ PA in 2026 (analytics/d2_percentiles.py). Higher = better
+    # on every one (K% is flipped). Shown in ( ) under 50 PA.
+    ("D2 OPS", "OPS D2 pct", True, "int"), ("D2 wOBA", "wOBA D2 pct", True, "int"),
+    ("D2 AVG", "AVG D2 pct", True, "int"), ("D2 OBP", "OBP D2 pct", True, "int"),
+    ("D2 SLG", "SLG D2 pct", True, "int"), ("D2 ISO", "ISO D2 pct", True, "int"),
+    ("D2 K%", "K% D2 pct", True, "int"), ("D2 BB%", "BB% D2 pct", True, "int"),
     ("K %", "K%", False, "pct"), ("BB %", "BB%", True, "pct"), ("BB/K", "BB/K", True, "num2"),
     ("QAB %", "QAB%", True, "pct"),
     ("Swing Decision %", "Swing Dec%", True, "pct"), ("Chase %", "Chase%", False, "pct"),
@@ -49,7 +56,8 @@ STAT_LABELS = {k: lbl for k, lbl, *_r in STAT_META}
 STAT_HIGHER_BETTER = {k: hib for k, _l, hib, _k in STAT_META}
 STAT_KIND = {k: kind for k, _l, _h, kind in STAT_META}
 
-DEFAULT_COLUMNS = ["AVG", "OBP", "SLG", "OPS", "OPS+", "wOBA", "K %", "BB %", "QAB %", "Chase %", "Hard contact %"]
+DEFAULT_COLUMNS = ["AVG", "OBP", "SLG", "OPS", "OPS+", "D2 OPS", "wOBA", "K %", "BB %", "QAB %", "Chase %", "Hard contact %"]
+D2_COLS = hitting_leaderboard.D2_COLS  # filled on the rows by analytics/hitting_leaderboard.py
 DEFAULT_SORT = "OPS"
 
 
@@ -65,6 +73,14 @@ def fmt_stat(key, v):
     if kind == "num2":
         return f"{v:.2f}"
     return f"{v:.1f}"
+
+
+def _cell(key, row):
+    """Formatted cell; a D2 percentile under 50 PA shows in ( ) like the plus stats."""
+    txt = fmt_stat(key, row.get(key))
+    if key in D2_COLS and txt != "—" and (row.get("PA") or 0) < 50:
+        return f"({txt})"
+    return txt
 
 
 def sort_rows(rows, key, min_pa):
@@ -151,9 +167,10 @@ def hitting_leaderboard_server(input, output, session, app_state):
         req(_ok() and "hlb_game_scope" in input and "hlb_from" in input and "hlb_to" in input)
         db = get_session()
         try:
-            return hitting_leaderboard.rows(db, input.hlb_from(), input.hlb_to(), input.hlb_game_scope())
+            rows = hitting_leaderboard.rows(db, input.hlb_from(), input.hlb_to(), input.hlb_game_scope())
         finally:
             db.close()
+        return rows
 
     @render.ui
     def hlb_table():
@@ -175,15 +192,20 @@ def hitting_leaderboard_server(input, output, session, app_state):
                 rank += 1
             body.append(ui.tags.tr(
                 ui.tags.td(str(rank) if qualified else ""), ui.tags.td(ui.tags.b(r["Hitter"])), ui.tags.td(str(r["PA"])),
-                *[ui.tags.td(fmt_stat(k, r.get(k)), style="font-weight:700;" if k == sort_key else None) for k in cols],
+                *[ui.tags.td(_cell(k, r), style="font-weight:700;" if k == sort_key else None) for k in cols],
                 style=None if qualified else "opacity:.45;",
             ))
         n_q = sum(1 for r in rows if (r.get("PA") or 0) >= min_pa)
+        d2_note = None
+        if any(k in D2_COLS for k in cols):
+            from analytics import d2_percentiles as d2p
+            d2_note = (f"D2 percentiles in ( ) are under {d2p.MIN_PA} PA -- too small a sample to trust yet. "
+                       + (ui_helpers.d2_pool_note("hitters", qualify_note=False) or ""))
         return ui.div(
             ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm"),
                    class_="table-responsive"),
-            ui.p(f"Sorted by {STAT_LABELS[sort_key]}, best to worst. {n_q} of {len(rows)} hitters have {min_pa}+ PA.",
-                 class_="text-muted small mt-1"),
+            ui.p(f"Sorted by {STAT_LABELS[sort_key]}, best to worst. {n_q} of {len(rows)} hitters have {min_pa}+ PA."
+                 + (f" {d2_note}" if d2_note else ""), class_="text-muted small mt-1"),
         )
 
     @render.ui

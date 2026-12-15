@@ -48,6 +48,20 @@ def _pct(numerator, denominator):
     return round(100 * numerator / denominator, 1) if denominator else None
 
 
+# Dec 14 2026, Ryker: ONE SwStr % formula for all of GBO (the standard
+# FanGraphs version): swings and misses / pitches actually thrown. Rows with
+# is_pitch=False (pitch clock violations, intentional walks) are not pitches,
+# so they never count in the denominator. Every page calls this.
+def thrown_pitches(pitches):
+    return [p for p in pitches if getattr(p, "is_pitch", True) is not False]
+
+
+def swstr_pct(pitches):
+    """SwStr % = whiffs (Swing and Miss) / thrown pitches, 1 decimal, None if no pitches."""
+    thrown = thrown_pitches(pitches)
+    return _pct(sum(1 for p in thrown if p.pitch_outcome in WHIFF_OUTCOMES), len(thrown))
+
+
 def compute_hitter_discipline(pitches):
     """Plate discipline metrics for a hitter, from their own
     get_batting_pitches() list (game_stats.py)."""
@@ -71,7 +85,7 @@ def compute_hitter_discipline(pitches):
         "Located Pitches": len(located),
         "Swing %": _pct(len(swings), total),
         "Whiff %": _pct(len(whiffs), len(swings)),
-        "SwStr %": _pct(len(whiffs), total),
+        "SwStr %": swstr_pct(pitches),
         "Zone %": _pct(len(in_zone_located), len(located)),
         "Zone Swing %": _pct(len(zone_swings), len(in_zone_located)),
         "Chase %": _pct(len(chase_swings), len(out_zone_located)),
@@ -112,7 +126,7 @@ def compute_zone_tier_discipline(pitches):
             "Zone Tier": tier, "Pitches Seen": n,
             "Swing %": _pct(len(swings), n), "Swings": len(swings),
             "Whiff %": _pct(len(whiffs), len(swings)),
-            "SwStr %": _pct(len(whiffs), n),
+            "SwStr %": swstr_pct(tier_pitches),
             "Contact %": _pct(len(contacts), len(swings)),
         })
     return rows
@@ -145,7 +159,7 @@ def compute_pitcher_command(pitches):
         "Zone %": _pct(len(in_zone_located), len(located)),
         "Whiff % Induced": _pct(len(whiffs), len(swings)),
         "Zone Whiff %": zone_whiff_pct(pitches, SWING_OUTCOMES, WHIFF_OUTCOMES),
-        "SwStr % Induced": _pct(len(whiffs), total),
+        "SwStr % Induced": swstr_pct(pitches),
         "Chase % Induced": _pct(len(chase_swings_induced), len(out_zone_located)),
         "Usage %": usage_pct,
     }

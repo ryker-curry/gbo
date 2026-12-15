@@ -135,7 +135,11 @@ def test_full_game_import(db, game):
     first = pitches[0]
     assert first.is_our_team_batting and first.our_player_id == 11 and first.opponent_player_id == 200
     assert first.opponent_hand == "R" and first.pitch_type_id is not None
-    assert pitches[2].ab_outcome == "1B" and pitches[2].batted_ball_type == "Ground Ball"
+    # Dec 14 2026: batted-ball type and contact come from the measurements
+    # (95 mph, 12 deg -> line drive, Statcast flare/burner), not the operator's
+    # GroundBall tag.
+    assert pitches[2].ab_outcome == "1B" and pitches[2].batted_ball_type == "Line Drive"
+    assert float(pitches[2].exit_velo) == 95.0 and pitches[2].contact_quality == "Flare/Burner"
     assert pitches[5].ab_outcome == "K (Looking)"
     assert pitches[6].ab_outcome == "Double Play" and pitches[6].outs_after == 3
 

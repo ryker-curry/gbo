@@ -28,6 +28,7 @@ from analytics import decision_value as dv
 from analytics.hitter_insights import HARD_CONTACT
 from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES
 from strike_zone import classify_attack_zone, is_in_zone
+from batted_ball import is_hard_hit, has_contact_grade  # Dec 14 2026: SmartPark-aware contact grading
 
 PTS = 10.0                 # points per run of decision value
 NEUTRAL_PTS = 0.2          # |credit| under this many points = neutral decision
@@ -96,8 +97,8 @@ def rates(pitches, table):
     swings = [p for p in pitches if p.pitch_outcome in SWING_OUTCOMES]
     whiffs = [p for p in swings if p.pitch_outcome in WHIFF_OUTCOMES]
     bip = [p for p in pitches if p.pitch_outcome == "In Play"]
-    called = [p for p in bip if p.contact_quality]
-    hard = [p for p in called if p.contact_quality in HARD_CONTACT]
+    called = [p for p in bip if has_contact_grade(p)]
+    hard = [p for p in called if is_hard_hit(p)]
     credits = [c for c in (dv.credit(table, p) for p in pitches) if c is not None]
     pts = PTS * sum(c[0] for c in credits)
     areas = {}

@@ -89,7 +89,8 @@ CONTACT_QUALITY_OPTIONS = ["Barreled/Squared Up", "Solid", "Weak", "Jammed", "Of
 # includes "Bunt", scored as weak contact -- this dict is reused by
 # hitter_game_report.py/hitter_profile.py for GAME data too, even though "Bunt"
 # is never a HitterSwing/practice value).
-CONTACT_QUALITY_SCORE = {"Barreled/Squared Up": 3, "Solid": 2, "Weak": 1, "Jammed": 1, "Off the End": 1, "Clipped": 1, "Miss": 0, "Bunt": 1}
+# Dec 14 2026: one score table for clicked and Statcast (SmartPark) categories -- batted_ball.py.
+from batted_ball import CONTACT_SCORE as CONTACT_QUALITY_SCORE
 HIT_LOCATION_OPTIONS = ["Left Field", "Left-Center", "Center Field", "Right-Center", "Right Field", "Infield"]
 ZONE_GRID_LAYOUT = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
 

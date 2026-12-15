@@ -17,8 +17,10 @@ Video Coordinator); guests can't import.
 from shiny import module, ui, render, reactive, req
 
 from database import get_session
-from models import Player, SmartParkImport, Game
+from models import Player, SmartParkImport, Game, GamePitch
 from services import smartpark_import as sp
+from services import pitch_call_import as pci
+from game_stats import _pitcher_of
 
 import ui_helpers
 
@@ -89,6 +91,7 @@ def smartpark_import_server(input, output, session, app_state):
             ui.input_file(_upload_id(), "SmartPark game file (.csv)", accept=[".csv"]),
             ui.output_ui("file_section"),
             ui.output_ui("result_section"),
+            ui.output_ui("calls_section"),
             ui.output_ui("history_section"),
         ]
         return ui.div(*parts)
@@ -317,4 +320,108 @@ def smartpark_import_server(input, output, session, app_state):
             db.close()
         _last.set(None)
         ui.notification_show("Import undone -- the game is empty again.", type="message")
+        _bump()
+
+
+    # ------------------------------------------------------------------
+    # Pitch calls (Dec 14 2026, Ryker): SmartPark + AWRE can't see where the
+    # dugout called the pitch, so the calls are typed in after the game and
+    # lined up with the pitcher's pitches in order (services/pitch_call_import.py).
+    # ------------------------------------------------------------------
+    _calls_plan = reactive.Value(None)
+
+    @render.ui
+    def calls_section():
+        _tick()
+        if not _can_edit():
+            return None
+        db = get_session()
+        try:
+            games = (db.query(Game).filter(Game.pitches.any()).order_by(Game.game_date.desc()).limit(40).all())
+            game_choices = {str(g.game_id): _game_label(g) for g in games}
+        finally:
+            db.close()
+        if not game_choices:
+            return None
+        return ui_helpers.card(
+            ui.p("Type one pitcher's calls in order: 3-digit Level-Pitch-Zone (214) or 2-digit Level-Zone (24), "
+                 "separated by spaces or new lines. Use \"-\" for a pitch with no call. The count must match his "
+                 "pitches; the pitch digit (1 FB, 2 CB, 3 SL, 4 CH/SPL, 5 CT) is only used to check the line-up.",
+                 class_="text-muted small"),
+            ui.layout_columns(
+                ui.input_select("pc_game", "Game", choices=game_choices, width="100%"),
+                ui.output_ui("pc_pitcher_picker"),
+                col_widths=[6, 6]),
+            ui.input_text_area("pc_calls", "Calls", rows=4, width="100%", placeholder="214 13 - 325 ..."),
+            ui.input_action_button("pc_check", "Check", class_="btn-outline-light"),
+            ui.output_ui("pc_result"),
+            title="Pitch calls (intended location)")
+
+    @render.ui
+    def pc_pitcher_picker():
+        req("pc_game" in input and input.pc_game())
+        db = get_session()
+        try:
+            gid = int(input.pc_game())
+            pids = []
+            for p in db.query(GamePitch).filter(GamePitch.game_id == gid).order_by(GamePitch.pitch_sequence).all():
+                who = _pitcher_of(p)
+                if who is not None and who not in pids:
+                    pids.append(who)
+            names = {pl.player_id: f"{pl.first_name} {pl.last_name}" for pl in
+                     db.query(Player).filter(Player.player_id.in_(pids)).all()} if pids else {}
+        finally:
+            db.close()
+        if not pids:
+            return ui.p("No PSU pitchers in this game.", class_="text-muted small")
+        return ui.input_select("pc_pitcher", "Pitcher", choices={str(i): names.get(i, str(i)) for i in pids}, width="100%")
+
+    def _build_calls_plan(db):
+        calls = pci.parse_calls(input.pc_calls())
+        pitches = pci.pitcher_pitches(db, int(input.pc_game()), int(input.pc_pitcher()))
+        return pci.plan(pitches, calls)
+
+    @reactive.effect
+    @reactive.event(input.pc_check)
+    def _check_calls():
+        if not _can_edit() or "pc_pitcher" not in input:
+            return
+        db = get_session()
+        try:
+            res = _build_calls_plan(db)
+            _calls_plan.set({k: v for k, v in res.items() if k != "rows"})
+        except pci.PitchCallError as e:
+            _calls_plan.set({"ok": False, "warnings": [str(e)], "n_calls": 0, "n_pitches": 0})
+        finally:
+            db.close()
+
+    @render.ui
+    def pc_result():
+        res = _calls_plan()
+        if not res:
+            return None
+        parts = [ui.p(f"{res['n_calls']} calls · {res['n_pitches']} pitches", class_="small mb-1")]
+        parts += [ui.p(w, class_="small text-warning mb-1") for w in res["warnings"][:12]]
+        if res["ok"]:
+            parts.append(ui.input_action_button("pc_save", "Save calls", class_="btn-primary mt-2"))
+        return ui.div(*parts, class_="mt-2")
+
+    @reactive.effect
+    @reactive.event(input.pc_save)
+    def _save_calls():
+        if not _can_edit() or "pc_pitcher" not in input:
+            return
+        db = get_session()
+        try:
+            res = _build_calls_plan(db)
+            n = pci.apply(res)
+            db.commit()
+        except pci.PitchCallError as e:
+            db.rollback()
+            ui.notification_show(str(e), type="error")
+            return
+        finally:
+            db.close()
+        _calls_plan.set(None)
+        ui.notification_show(f"Saved {n} pitch calls. Zone Execution % and the command views now use them.", type="message")
         _bump()

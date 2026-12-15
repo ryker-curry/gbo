@@ -1539,6 +1539,12 @@ class GamePitch(Base):
     # our batter, an intrasquad opponent, an external roster player, or
     # hand-only) and belongs in analysis code, not entry.
     batted_ball_type = Column(String(20), nullable=True)  # "Ground Ball" / "Line Drive" / "Fly Ball" / "Pop Up"
+    # Dec 14 2026 (Ryker): measured batted ball from SmartPark. When exit_velo
+    # is set, contact_quality holds the Statcast category and batted_ball_type
+    # comes from launch angle (batted_ball.py); NULL = charted (clicked) ball.
+    # migrations/migrate_measured_batted_ball.py
+    exit_velo = Column(Numeric(5, 1), nullable=True)  # mph
+    launch_angle = Column(Numeric(5, 1), nullable=True)  # deg
     batted_ball_x = Column(Numeric(6, 1), nullable=True)  # feet, right of the CF line
     batted_ball_y = Column(Numeric(6, 1), nullable=True)  # feet, from home plate toward the outfield
 

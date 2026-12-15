@@ -21,6 +21,7 @@ from collections import defaultdict
 
 from analytics.hitter_insights import plate_appearances, family, HARD_CONTACT, COUNTS
 from plate_discipline import SWING_OUTCOMES
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 KEY_COUNTS = ("2-0", "3-1", "2-1", "1-1")
 LENGTHS = (("1-2 pitches", 1, 2), ("3-6 pitches", 3, 6), ("7+ pitches", 7, 99))
@@ -73,7 +74,7 @@ def early_win(pa):
         if (p.balls_before or 0) > (p.strikes_before or 0):
             return True
         n = p.pa_pitch_number or 0
-        if p.pitch_outcome == "In Play" and n <= 2 and (p.contact_quality or "") in HARD_CONTACT:
+        if p.pitch_outcome == "In Play" and n <= 2 and is_hard_hit(p):
             return True
     return False
 

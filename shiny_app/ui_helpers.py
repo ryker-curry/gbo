@@ -752,7 +752,32 @@ def rating_breakdown(rc):
 
 
 
-def plus_stat_cards(values, order, actuals=None):
+def d2_badge(pct, prefix="D2"):
+    """Dec 14 2026 (Ryker: D2 percentile beside the team one). Small colored
+    chip "D2 72" -- same blue-to-red scale as the team badges. None -> nothing."""
+    if pct is None:
+        return None
+    fill, text = percentile_color(pct)
+    return ui.span(f"{prefix} {pct}", title=f"{pct}th percentile among D2 regulars (2026)",
+                   style=f"display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:.66rem;"
+                         f"font-weight:700;vertical-align:middle;background:{fill};color:{text};")
+
+
+def d2_pool_note(side, qualify_note=True):
+    """One caption line naming the D2 pool, or None if the data file is missing."""
+    from analytics import d2_percentiles as d2
+    m = d2.meta()
+    if not m:
+        return None
+    if side == "pitchers":
+        who = f"{m['pitchers']:,} D2 pitchers with {m['min_ip']:.0f}+ IP"
+    else:
+        who = f"{m['hitters']:,} D2 hitters with {m['min_pa']}+ PA"
+    return (f"D2 = percentile among {who} ({m['season']}, {m['teams']} teams in {len(m['conferences'])} conferences)."
+            + (" Shown only once he has that many himself." if qualify_note else ""))
+
+
+def plus_stat_cards(values, order, actuals=None, d2_pcts=None):
     """Oct 2026: one KPI card per "+" stat (100 = 2026 D2 average, higher is
     always better -- analytics/league_baselines.py). values: {name: int|None}.
     actuals: league_baselines.hitting_actuals(line) / pitching_actuals(line)
@@ -763,6 +788,10 @@ def plus_stat_cards(values, order, actuals=None):
         v = values.get(name)
         a = actuals.get(name)
         sub = f"{a[0]} {a[1]}  ·  D2 {a[2]}" if a else None
+        # Dec 14 2026: D2 percentile under the card when he qualifies.
+        dp = (d2_pcts or {}).get(name)
+        if dp is not None:
+            sub = (sub + "  ·  " if sub else "") + f"{_ordinal(dp)} pct in D2"
         if v is None:
             cards.append({"label": name, "value": "—", "sub": sub})
             continue
@@ -771,3 +800,9 @@ def plus_stat_cards(values, order, actuals=None):
                       "delta": ("D2 average" if abs(diff) < 3 else f"{abs(diff)}% {'above' if diff > 0 else 'below'} D2"),
                       "delta_positive": None if abs(diff) < 3 else diff > 0})
     return render_kpi_cards(cards)
+
+
+def _ordinal(n):
+    n = int(n)
+    suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"

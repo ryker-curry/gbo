@@ -98,9 +98,18 @@ def _rows_uncached(db, date_from=None, date_to=None, game_scope="all"):
     # Oct 2026: Decision Score among hitters with 10+ PA (analytics/decision_score.py)
     pool = {r["player"].player_id: r["_core"] for r in out if (r["PA"] or 0) >= 10}
     ds = decision_score.scores(pool)
+    from analytics import d2_percentiles as d2p
     for r in out:
         r["Decision Score"] = ds.get(r["player"].player_id)
+        # Dec 14 2026: D2 percentile columns (page shows them in ( ) under 50 PA).
+        for col, (own, stat) in D2_COLS.items():
+            r[col] = d2p.percentile("hitters", stat, r.get(own))
     return out
+
+
+# D2 percentile column -> (the row's own stat, d2_percentiles stat)
+D2_COLS = {"D2 OPS": ("OPS", "OPS"), "D2 wOBA": ("wOBA", "wOBA"), "D2 AVG": ("AVG", "AVG"), "D2 OBP": ("OBP", "OBP"),
+           "D2 SLG": ("SLG", "SLG"), "D2 ISO": ("ISO", "ISO"), "D2 K%": ("K %", "K%"), "D2 BB%": ("BB %", "BB%")}
 
 
 def _floor_cols(fl):

@@ -57,7 +57,9 @@ ZONE_LAYOUT = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]  # matches strike_zone.derive_ol
 # GBO's own contact_quality vocabulary (models.GamePitch's own comment
 # lists these verbatim, "Bunt" included as Game-Tracking-only) -- same
 # values visualizations/pitch_results_chart.py's stacked bar uses.
-CONTACT_QUALITY_VALUES = ("Weak", "Jammed", "Off the End", "Clipped", "Solid", "Barreled/Squared Up", "Bunt")
+CONTACT_QUALITY_VALUES = ("Weak", "Jammed", "Off the End", "Clipped", "Solid", "Barreled/Squared Up", "Bunt",
+                          # Dec 14 2026: Statcast categories on SmartPark balls (batted_ball.py)
+                          "Topped", "Under", "Flare/Burner", "Solid Contact", "Barrel")
 
 HIT_AB_OUTCOMES = ("1B", "2B", "3B", "HR")
 

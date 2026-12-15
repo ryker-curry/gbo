@@ -74,6 +74,16 @@ STAT_META = [
     ("K%+", "K%+", True, 0),
     ("BB%+", "BB%+", True, 0),
     ("K-BB%+", "K-BB%+", True, 0),
+    # Dec 14 2026, Ryker: D2 percentile columns -- where he ranks among the
+    # 1,304 D2 pitchers with 15+ IP in 2026 (analytics/d2_percentiles.py).
+    # Higher = better on every one (ERA/FIP/WHIP/BB%/OBA are flipped).
+    ("D2 ERA", "ERA D2 pct", True, 0),
+    ("D2 FIP", "FIP D2 pct", True, 0),
+    ("D2 WHIP", "WHIP D2 pct", True, 0),
+    ("D2 K%", "K% D2 pct", True, 0),
+    ("D2 BB%", "BB% D2 pct", True, 0),
+    ("D2 K-BB%", "K-BB% D2 pct", True, 0),
+    ("D2 OBA", "OBA D2 pct", True, 0),
     ("WHIP", "WHIP", False, 2),
     ("TBIP", "TBIP", False, 2),   # Oct 2026: bases allowed per inning, lower is better
     ("Pitches/Out", "Pitches/Out", False, 2),   # Oct 2026, Ryker: efficiency that works for partial innings
@@ -114,8 +124,13 @@ STAT_HIGHER_BETTER = {key: hib for key, _label, hib, _dec in STAT_META}
 STAT_DECIMALS = {key: dec for key, _label, _hib, dec in STAT_META}
 
 # Oct 2026 coach pass: defaults a pitching coach reads at a glance.
-DEFAULT_COLUMNS = ["ERA", "WHIP", "K %", "BB %", "Strike %", "FPS %", "ERA+", "FIP", "Results"]
-PLUS_KEYS = {"ERA+", "FIP+", "WHIP+", "K%+", "BB%+", "K-BB%+"}
+DEFAULT_COLUMNS = ["ERA", "WHIP", "K %", "BB %", "Strike %", "FPS %", "ERA+", "D2 ERA", "FIP", "D2 FIP", "Results"]
+D2_COLS = {"D2 ERA": "ERA", "D2 FIP": "FIP", "D2 WHIP": "WHIP", "D2 K%": "K %", "D2 BB%": "BB %",
+           "D2 K-BB%": "K-BB %", "D2 OBA": "OBA"}   # column -> the row's own stat
+D2_STAT = {"D2 ERA": "ERA", "D2 FIP": "FIP", "D2 WHIP": "WHIP", "D2 K%": "K%", "D2 BB%": "BB%",
+           "D2 K-BB%": "K-BB%", "D2 OBA": "OBA"}    # column -> d2_percentiles stat
+# Small-sample marking: plus stats and D2 percentiles both need 15+ IP.
+PLUS_KEYS = {"ERA+", "FIP+", "WHIP+", "K%+", "BB%+", "K-BB%+"} | set(D2_COLS)
 PLUS_MIN_IP = 15
 
 
@@ -230,6 +245,12 @@ def pitching_leaderboard_server(input, output, session, app_state):
         if not rows:
             return ui_helpers.empty_state("No charted pitches yet -- log some innings in Game Tracking.")
 
+        # Dec 14 2026: D2 percentile per stat (shown in ( ) under 15 IP, like the plus stats).
+        from analytics import d2_percentiles as d2p
+        for r in rows:
+            for col, own in D2_COLS.items():
+                r[col] = d2p.percentile("pitchers", D2_STAT[col], r.get(own))
+
         cols = _visible_columns()
         sort_key = input.lb_sort_by() if ("lb_sort_by" in input and input.lb_sort_by() in STAT_LABELS) else DEFAULT_SORT
         higher_is_better = STAT_HIGHER_BETTER.get(sort_key, True)
@@ -254,8 +275,10 @@ def pitching_leaderboard_server(input, output, session, app_state):
         return ui.div(
             ui_helpers.render_dict_table(table_rows),
             ui.p(f"Sorted by {STAT_LABELS[sort_key]}, best to worst."
-                 + (f" Plus stats (100 = D2 average) in ( ) are under {PLUS_MIN_IP} innings -- too small a sample to "
-                    "trust yet." if any(k in PLUS_KEYS for k in cols) else ""), class_="text-muted small mt-1"),
+                 + (f" Plus stats (100 = D2 average) and D2 percentiles in ( ) are under {PLUS_MIN_IP} innings -- too "
+                    "small a sample to trust yet." if any(k in PLUS_KEYS for k in cols) else "")
+                 + (" " + (ui_helpers.d2_pool_note("pitchers", qualify_note=False) or "") if any(k in D2_COLS for k in cols) else ""),
+                 class_="text-muted small mt-1"),
         )
 
     @reactive.effect

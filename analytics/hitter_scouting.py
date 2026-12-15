@@ -32,6 +32,7 @@ from analytics.advance_scouting import (their_hitting_pitches, _pas, _rapsodo_lo
                                         HITS, NON_AB, KS, FAMILY_WORDS)
 from strike_zone import is_in_zone
 from analytics import bat_speed
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 FAIR_DEG = 45.0
 BACK_DEG = 100.0
@@ -298,7 +299,7 @@ def pitch_rows(pitches, bats, loc, sp_by_gp, phands=None, batter_is_psu=False):
             "phand": ph if ph in ("R", "L") else None,
             "bs": bat_speed.ball(sp, p.pitch_outcome),     # (EV, plate speed, measured) for estimated bat speed
             "hard": p.pitch_outcome == "In Play" and (
-                (ev is not None and float(ev) >= HARD_EV) or p.contact_quality in ("Barreled/Squared Up", "Solid")),
+                (ev is not None and float(ev) >= HARD_EV) or (ev is None and is_hard_hit(p))),
         })
     return rows
 

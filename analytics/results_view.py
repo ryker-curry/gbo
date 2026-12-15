@@ -29,9 +29,13 @@ from game_stats import compute_pitch_type_breakdown
 from plate_discipline import SWING_OUTCOMES
 from strike_zone import is_in_zone, ZONE_BOTTOM, ZONE_TOP, ZONE_HALF_WIDTH
 
-CONTACT_ORDER = [("Weak", "Weak"), ("Jammed", "Jammed"), ("Off the End", "Off the End"),
-                 ("Clipped", "Clipped"), ("Solid Contact", "Solid"), ("Barreled", "Barreled")]
-WEAK_KEYS = ("Weak %", "Jammed %", "Off the End %", "Clipped %")
+# Dec 14 2026: Topped / Under / Flare/Burner are Statcast categories on
+# SmartPark balls (batted_ball.py); Weak / Solid / Barreled hold either
+# source. Labels with no balls are dropped from a row's parts.
+CONTACT_ORDER = [("Weak", "Weak"), ("Topped", "Topped"), ("Under", "Under"), ("Jammed", "Jammed"),
+                 ("Off the End", "Off the End"), ("Clipped", "Clipped"), ("Flare/Burner", "Flare/Burner"),
+                 ("Solid Contact", "Solid"), ("Barreled", "Barreled")]
+WEAK_KEYS = ("Weak %", "Jammed %", "Off the End %", "Clipped %", "Topped %", "Under %")  # Dec 14 2026: + Statcast mis-hits
 HITS = ("1B", "2B", "3B", "HR")
 MIN_PITCHES = 15      # fewer pitches of a type -> faded, not graded
 MIN_CELL = 5          # fewer pitches in a damage cell -> gray

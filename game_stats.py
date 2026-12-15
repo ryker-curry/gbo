@@ -23,11 +23,12 @@ function's docstring.
 
 from sqlalchemy.orm import joinedload, contains_eager
 from models import GamePitch, Game, GameForcedHalfInningEnd, GameRunnerEvent, Player, OpponentPlayer, GamePitchingOfficial
-from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES
+from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES, swstr_pct
 from strike_zone import is_in_zone, classify_attack_zone, pitch_hit_spot, zone_whiff_counts
 from field_location import classify_spray_direction
 from gbo_cache import cached
 from run_scorers import rbi_on_play, running_line_for, sb_cs_allowed_for
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 
 def get_batting_pitches(session, player_id, season_id=None, game_id=None):
@@ -752,7 +753,7 @@ def _is_quality_at_bat(pa):
         return True
     if last.ab_outcome == "1B" and last.contact_quality == "Bunt":
         return True
-    if last.pitch_outcome == "In Play" and last.contact_quality in HARD_HIT_CONTACT_QUALITIES:
+    if last.pitch_outcome == "In Play" and is_hard_hit(last):
         return True
     if max((p.pa_pitch_number or 0) for p in pa) >= QAB_MIN_PITCHES:
         return True
@@ -944,9 +945,9 @@ def compute_batted_ball_profile(pitches, bats=None):
     Center%/Oppo% (a genuinely new derived stat -- field_location.py's
     own docstring explains why this classification deliberately isn't
     computed/stored at entry time, and belongs here instead), and
-    Barrel%/Hard-Contact% from the recorded contact_quality (no exit
-    velocity in GBO, so this is the coach's own live "Barrel/Solid/
-    Weak/Miss" call, not a measured Statcast Barrel).
+    Barrel%/Hard-Contact% (batted_ball.py, Dec 14 2026): Statcast barrel /
+    95+ mph on SmartPark-measured balls, the coach's live Barreled / Solid
+    call on earlier charted seasons.
 
     bats is the hitter's Player.bats ('R'/'L'/'S') -- pass None or 'S'
     (switch) to get side-neutral Left/Center/Right-Field % instead of
@@ -969,9 +970,10 @@ def compute_batted_ball_profile(pitches, bats=None):
             spray_counts[label] = spray_counts.get(label, 0) + 1
     use_side_neutral = bats not in ("R", "L")
 
-    barrels = sum(1 for p in balls_in_play if p.contact_quality == "Barreled/Squared Up")
-    solid = sum(1 for p in balls_in_play if p.contact_quality == "Solid")
-    hard_contact = barrels + solid
+    # Dec 14 2026: measured balls (SmartPark) = Statcast barrel / 95+ mph;
+    # charted balls = the clicked Barreled / Solid call (batted_ball.py).
+    barrels = sum(1 for p in balls_in_play if is_barrel(p))
+    hard_contact = sum(1 for p in balls_in_play if is_hard_hit(p))
 
     result = {
         "Balls in Play": n, "Located": len(located),
@@ -1294,8 +1296,8 @@ def compute_pitching_line(pitches, extra_earned_runs=0, extra_outs=0, extra_unea
     leadoff_bb = sum(1 for pa in leadoff_pas if pa[-1].ab_outcome == "BB")
     two_out_bb = sum(1 for pa in completed_pas if pa[-1].ab_outcome == "BB" and pa[-1].outs_before == 2)
     zero_two_hits = sum(1 for pa in completed_pas if pa[-1].ab_outcome in HIT_OUTCOMES and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
-    zero_two_barrel = sum(1 for pa in completed_pas if pa[-1].contact_quality == "Barreled/Squared Up" and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
-    one_two_barrel = sum(1 for pa in completed_pas if pa[-1].contact_quality == "Barreled/Squared Up" and pa[-1].balls_before == 1 and pa[-1].strikes_before == 2)
+    zero_two_barrel = sum(1 for pa in completed_pas if is_barrel(pa[-1]) and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
+    one_two_barrel = sum(1 for pa in completed_pas if is_barrel(pa[-1]) and pa[-1].balls_before == 1 and pa[-1].strikes_before == 2)
 
     singles = sum(1 for pa in completed_pas if pa[-1].ab_outcome == "1B")
     doubles = sum(1 for pa in completed_pas if pa[-1].ab_outcome == "2B")
@@ -1647,8 +1649,8 @@ def _pitch_type_row(label, pitches, total_all_types, a3p_attempts=0, a3p_ahead=0
     # on purpose -- it's not a real contact_quality outcome for a ball
     # actually put in play, and shouldn't dilute these rates. Hard Hit %
     # mirrors compute_batted_ball_profile's own definition (Barreled/
-    # Squared Up + Solid), not a real exit-velocity threshold (GBO has
-    # no exit velo) -- same caveat as that function's docstring.
+    # Squared Up + Solid) on charted balls; 95+ mph on SmartPark balls
+    # (batted_ball.is_hard_hit, Dec 14 2026).
     contact_quality_counts = {
         cq: sum(1 for p in balls_in_play if p.contact_quality == cq)
         for cq in ("Weak", "Jammed", "Off the End", "Clipped", "Solid", "Barreled/Squared Up")
@@ -1657,7 +1659,14 @@ def _pitch_type_row(label, pitches, total_all_types, a3p_attempts=0, a3p_ahead=0
     # shiny_app/modules/game_tracking.py) isn't its own bucket here; scored as
     # weak contact per Ryker's call, same as "Weak" itself.
     contact_quality_counts["Weak"] += sum(1 for p in balls_in_play if p.contact_quality == "Bunt")
-    hard_hit_allowed = contact_quality_counts["Solid"] + contact_quality_counts["Barreled/Squared Up"]
+    # Dec 14 2026: SmartPark balls carry Statcast's categories instead.
+    # Statcast's Weak / Solid Contact / Barrel share the Weak % / Solid Contact %
+    # / Barreled % columns; Topped / Under / Flare-Burner get their own.
+    for cq in ("Topped", "Under", "Flare/Burner"):
+        contact_quality_counts[cq] = sum(1 for p in balls_in_play if p.contact_quality == cq)
+    contact_quality_counts["Solid"] += sum(1 for p in balls_in_play if p.contact_quality == "Solid Contact")
+    contact_quality_counts["Barreled/Squared Up"] += sum(1 for p in balls_in_play if p.contact_quality == "Barrel")
+    hard_hit_allowed = sum(1 for p in balls_in_play if is_hard_hit(p))
 
     # Hits/BB/K/etc. attribute to whichever pitch type actually ended
     # the plate appearance -- the same convention a real box score uses
@@ -1689,7 +1698,7 @@ def _pitch_type_row(label, pitches, total_all_types, a3p_attempts=0, a3p_ahead=0
         "FPS %": _rate(len(first_pitch_strikes), len(first_pitches)),
         "Swing %": _rate(len(swings), n), "Total Swings": len(swings), "Zone Swings": len(zone_swings),
         "Whiffs": len(whiffs), "Whiff %": _rate(len(whiffs), len(swings)),
-        "SwStr %": _rate(len(whiffs), n),
+        "SwStr %": swstr_pct(pitches),
         "CSW %": _rate(len(called_strikes) + len(whiffs), n),
         "Zone Whiffs": zw_whiffs, "Zone Whiff %": _rate(zw_whiffs, zw_swings),
         "Pitches Out of Zone": len(out_zone), "Chase": len(chase_swings), "Chase %": _rate(len(chase_swings), len(out_zone)),
@@ -1721,6 +1730,9 @@ def _pitch_type_row(label, pitches, total_all_types, a3p_attempts=0, a3p_ahead=0
         "Clipped %": _rate(contact_quality_counts["Clipped"], len(balls_in_play)),
         "Solid Contact %": _rate(contact_quality_counts["Solid"], len(balls_in_play)),
         "Barreled %": _rate(contact_quality_counts["Barreled/Squared Up"], len(balls_in_play)),
+        "Topped %": _rate(contact_quality_counts["Topped"], len(balls_in_play)),
+        "Under %": _rate(contact_quality_counts["Under"], len(balls_in_play)),
+        "Flare/Burner %": _rate(contact_quality_counts["Flare/Burner"], len(balls_in_play)),
         "Hard Hit %": _rate(hard_hit_allowed, len(balls_in_play)),
     }
 

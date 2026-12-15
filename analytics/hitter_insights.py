@@ -33,6 +33,7 @@ from game_stats import HIT_OUTCOMES, K_OUTCOMES, get_pitcher_hands, get_batter_h
 from pitch_type_config import FASTBALL_TYPES
 from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES, CONTACT_OUTCOMES
 from strike_zone import classify_attack_zone, is_in_zone
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 TB = {"1B": 1, "2B": 2, "3B": 3, "HR": 4}
 HARD_CONTACT = {"Barreled/Squared Up", "Solid"}
@@ -269,7 +270,7 @@ def _family_row(ps, label):
     hits = sum(1 for p in ab if p.ab_outcome in HIT_OUTCOMES)
     tb = sum(TB.get(p.ab_outcome, 0) for p in ab)
     bip = [p for p in ps if p.pitch_outcome == "In Play"]
-    hard = [p for p in bip if (p.contact_quality or "") in HARD_CONTACT]
+    hard = [p for p in bip if is_hard_hit(p)]
     return {"Pitch": label, "Seen": len(ps), "Swing %": _pct(len(sw), len(ps)),
             "Whiff %": _pct(sum(1 for p in sw if p.pitch_outcome in WHIFF_OUTCOMES), len(sw)),
             "Chase %": _pct(len(chase), len(out)), "AB": len(ab), "AVG": _rate(hits, len(ab)),
@@ -361,7 +362,7 @@ def core_metrics(pitches, dv_table=None):
     located = [p for p in pitches if _loc(p)]
     inz = [p for p in located if is_in_zone(*_loc(p))]
     bip = [p for p in pitches if p.pitch_outcome == "In Play"]
-    hard = [p for p in bip if (p.contact_quality or "") in HARD_CONTACT]
+    hard = [p for p in bip if is_hard_hit(p)]
     fp = first_pitch_two_strike(pitches)
     # Oct 2026: Quality at-bats (Brian Cain's definition, game_stats.
     # _is_quality_at_bat -- the same check Hitter Game Breakdown uses).
@@ -644,7 +645,7 @@ def count_damage(pitches):
             c["wh"] += p.pitch_outcome in WHIFF_OUTCOMES
         if p.pitch_outcome == "In Play":
             c["bip"] += 1
-            c["hard"] += (p.contact_quality in HARD_CONTACT)
+            c["hard"] += is_hard_hit(p)
         if p.ends_plate_appearance and p.ab_outcome and p.ab_outcome not in NON_AB:
             c["ab"] += 1
             c["tb"] += TB.get(p.ab_outcome, 0)

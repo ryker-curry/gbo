@@ -29,6 +29,7 @@ from sqlalchemy.orm import joinedload
 from models import Game, GamePitch, OpponentPlayer, OpponentTeam
 from game_stats import get_batter_hands
 from pitch_type_config import FASTBALL_TYPES
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 STRIKES = {"Called Strike", "Swing and Miss", "Foul", "In Play"}
 SWINGS = {"Swing and Miss", "Foul", "In Play"}
@@ -564,7 +565,7 @@ def hitter_profile(pitches, bats, loc):
         ftb = sum({"1B": 1, "2B": 2, "3B": 3, "HR": 4}.get(p.ab_outcome, 0) for p in bip)
         fam[f] = {"n": len(ps), "whiff": _pct(sum(1 for p in sw if p.pitch_outcome == "Swing and Miss"), len(sw)),
                   "swings": len(sw), "bip": len(bip), "slg_bip": round(ftb / len(bip), 3) if bip else None,
-                  "hard": _pct(sum(1 for p in bip if p.contact_quality in HARD_CONTACT), len(bip)),
+                  "hard": _pct(sum(1 for p in bip if is_hard_hit(p)), len(bip)),
                   "hits": sum(1 for p in bip if p.ab_outcome in HITS)}
     grid = [[[0, 0] for _c in range(3)] for _r in range(3)]     # [total bases, balls in play]
     wgrid = [[[0, 0] for _c in range(3)] for _r in range(3)]    # [whiffs, swings]

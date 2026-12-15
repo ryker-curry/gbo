@@ -35,6 +35,7 @@ from collections import defaultdict
 from statistics import mean
 
 import strike_zone as sz
+from batted_ball import is_hard_hit  # Dec 14 2026: SmartPark-aware contact grading
 
 PITCH_DIGIT = {"4-Seam Fastball": 1, "2-Seam Fastball": 1, "Fastball": 1, "Sinker": 1, "Curveball": 2,
                "Slider": 3, "Sweeper": 3, "Changeup": 4, "Splitter": 4, "Cutter": 5}
@@ -128,7 +129,7 @@ def load_pitches(db):
             "level": cell[0] if cell else None, "zone": norm(cell[1]) if cell else None,
             "ilevel": icell[0] if icell else None, "izone": icell[1] if icell else None,
             "group": GROUP_OF.get(cnt), "v": -float(gp.run_value) if gp.run_value is not None else None,
-            "outcome": gp.pitch_outcome, "cq": gp.contact_quality, "game_id": gp.game_id,
+            "outcome": gp.pitch_outcome, "cq": gp.contact_quality, "hard": is_hard_hit(gp), "game_id": gp.game_id,
             "in_zone": sz.is_in_zone(float(gp.actual_plate_x), float(gp.actual_plate_z)) if cell else None,
             "game_pitch_id": gp.game_pitch_id, "pa_pitch_number": gp.pa_pitch_number,
         })
@@ -382,6 +383,6 @@ def summarize(rows):
         res[st] = {"n": len(rs), "whiff": 100 * sum(r["outcome"] == WHIFF for r in rs) / len(rs),
                    "whiff_per_swing": 100 * sum(r["outcome"] == WHIFF for r in sw) / len(sw) if sw else None,
                    "chase": 100 * sum(r["outcome"] in SWINGS for r in chase_opp) / len(chase_opp) if chase_opp else None,
-                   "hard": 100 * sum((r["cq"] or "") in ("Barrel", "Solid") for r in rs) / len(rs),
+                   "hard": 100 * sum(bool(r.get("hard")) for r in rs) / len(rs),  # Dec 14 2026: was missing "Barreled/Squared Up"
                    "rv100": 100 * mean(vs) if vs else None}
     return res

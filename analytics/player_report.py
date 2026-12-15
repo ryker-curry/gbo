@@ -86,7 +86,7 @@ METRICS = [
          means="Hitters faced who walked. Lower is better.",
          tip="Cut walks -- fill the zone in hitters' counts."),
     dict(key="execution_pct", label="Hit-the-spot %", hib=True, scale=6.0, unit="%", n="execution_reviewed",
-         means="Pitches that landed in the zone the catcher called (needs video review).",
+         means="Pitches that landed in the box the catcher called, or within 6 inches of it (same as Zone Execution %).",
          tip="Pick a small target and finish to it."),
     dict(key="pitches_per_out", label="Pitches per out", hib=False, scale=0.6, unit="", n="outs",
          means="Efficiency that works for partial innings. About 5 (15 an inning) is efficient; 6+ costs innings.",

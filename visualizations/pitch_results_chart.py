@@ -46,9 +46,14 @@ from pitch_type_config import get_pitch_color
 # first the same way a reader would expect "weakest at the bottom."
 _QUALITY_SEGMENTS = [
     ("Weak %", "Weak", "#4C5B6B"),
+    # Dec 14 2026: Statcast's Topped / Under / Flare-Burner (SmartPark balls);
+    # zero on charted seasons, so they just don't show there.
+    ("Topped %", "Topped", "#5A6A7A"),
+    ("Under %", "Under", "#7F8FA0"),
     ("Jammed %", "Jammed", "#6E7C8C"),
     ("Off the End %", "Off the End", "#8FA0B3"),
     ("Clipped %", "Clipped", "#C9A227"),
+    ("Flare/Burner %", "Flare/Burner", "#D98E04"),
     ("Solid Contact %", "Solid", "#3E8E7E"),
     ("Barreled %", "Barreled/Squared Up", "#C8102E"),
 ]

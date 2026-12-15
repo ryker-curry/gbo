@@ -29,6 +29,7 @@ from analytics import hitter_insights as hi
 from analytics.player_report import stat_bundle
 from analytics.pitcher_game_report import _pitcher_id
 from plate_discipline import SWING_OUTCOMES
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 STRIKES = {"Called Strike", "Swing and Miss", "Foul", "In Play"}
 SERIES_GAP_DAYS = 2
@@ -148,7 +149,7 @@ def _pitch_type_table(pitches):
                      "Strike %": _pct(sum(1 for p in ps if p.pitch_outcome in STRIKES), len(ps)),
                      "Whiff %": _pct(sum(1 for p in sw if p.pitch_outcome == "Swing and Miss"), len(sw)),
                      "In play": len(bip), "Hits": hits,
-                     "Hard contact %": _pct(sum(1 for p in bip if p.contact_quality in hi.HARD_CONTACT), len(bip))})
+                     "Hard contact %": _pct(sum(1 for p in bip if is_hard_hit(p)), len(bip))})
     return rows
 
 

@@ -44,8 +44,8 @@ the full definitions). Each gated section function checks _view() itself
 and returns None immediately when not selected -- switching the
 dropdown is what stops the DB work for the other views, not CSS
 visibility -- same discipline pitcher_profile.py's pp_view_picker
-docstring spells out. GBO has no real Statcast data (no exit-velo
-radar, no xwOBA) -- the percentile-bar treatment here is GBO's own
+docstring spells out. GBO has no league-wide Statcast data (SmartPark
+exit velo only covers our park, no xwOBA) -- the percentile-bar treatment here is GBO's own
 team-relative "+" grade system re-used per-metric, not a real Statcast
 percentile rank against the league.
 """
@@ -107,6 +107,7 @@ HP_TAB_PARTS = {
 # Shared sample-size rules (sample_rules.py): D2 plus stats hidden behind
 # "Show anyway" under PLUS_MIN_PA; any rate under MIN_RATE_CHANCES shows "—".
 from sample_rules import PLUS_MIN_PA, MIN_RATE_CHANCES, dash_note
+from analytics import d2_percentiles as d2p  # Dec 14 2026: D2 percentile badges
 
 
 def _avg3(v):
@@ -654,7 +655,7 @@ def hitter_profile_server(input, output, session, app_state):
                 # Summary tab: line + slash only; the D2 plus stats are in Research > Overview.
                 return ui.div(*sections)
             sections.append(ui.p(ui.strong("Plus stats vs D2 (2026)")))
-            plus_cards = ui_helpers.plus_stat_cards(plus, league_baselines.HITTING_PLUS_ORDER, league_baselines.hitting_actuals(line))
+            plus_cards = ui_helpers.plus_stat_cards(plus, league_baselines.HITTING_PLUS_ORDER, league_baselines.hitting_actuals(line), d2p.plus_card_pcts_hitting(line))
             if (line["PA"] or 0) < PLUS_MIN_PA:
                 # Dec 2026, Ryker: hidden under 50 PA (pitchers: under 15 IP).
                 sections.append(ui.p(f"Only {line['PA']} PA -- these swing wildly until about {PLUS_MIN_PA} PA, so "
@@ -1171,7 +1172,7 @@ def hitter_profile_server(input, output, session, app_state):
         from analytics import league_baselines as lb
         return lb.short(key, "hitting")
 
-    def _rank_bars(ranks):
+    def _rank_bars(ranks, d2=None):
         rows = [ui.div(
             ui.div("", class_="gbo-pctbar-label"),
             ui.div("Rank on the team", class_="gbo-pctbar-header-pct"),
@@ -1204,7 +1205,7 @@ def hitter_profile_server(input, output, session, app_state):
                     ui.div(str(pct), class_="gbo-pctbar-badge", style=f"left:{pct}%; background:{fill_hex}; color:{text_hex};"),
                     class_="gbo-pctbar-track",
                 ),
-                ui.div(raw, class_="gbo-pctbar-raw"),
+                ui.div(raw, ui_helpers.d2_badge((d2 or {}).get(key)), class_="gbo-pctbar-raw"),
                 class_="gbo-pctbar-row",
             ))
         return ui.div(*rows, class_="gbo-pctbar-group")
@@ -1812,7 +1813,18 @@ def hitter_profile_server(input, output, session, app_state):
             if not ranks:
                 return ui.p("No at-bats in this range yet.", class_="text-muted small")
             n = max((r["n_players"] for r in ranks.values()), default=0)
-            return ui.div(ui.p(f"Compared against {n} hitters.", class_="text-muted small"), _rank_bars(ranks))
+            # Dec 14 2026: D2 percentile beside the team rank where D2 publishes
+            # the stat (AVG / OBP / SLG / K% / BB%), from 50 PA.
+            d2 = {}
+            pa = hitter_insights.core_metrics(mine or [])["PA"] or 0
+            if pa >= d2p.MIN_PA:
+                for key in ("AVG", "OBP", "SLG", "K%", "BB%"):
+                    v = (ranks.get(key) or {}).get("value")
+                    if v is not None:
+                        d2[key] = d2p.percentile("hitters", key, v)
+            note = ui_helpers.d2_pool_note("hitters") if d2 else None
+            return ui.div(ui.p(f"Compared against {n} hitters." + (f" {note}" if note else ""), class_="text-muted small"),
+                          _rank_bars(ranks, d2))
         finally:
             db.close()
 

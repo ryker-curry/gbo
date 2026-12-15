@@ -10,7 +10,7 @@ docstrings below for exactly how each one is computed.
 
 Scope, deliberately NOT built here (flagged to Ryker, not silently
 approximated):
-  - SBA (stolen bases allowed) -- not tracked anywhere in GBO yet.
+  - (SB allowed / CS are tracked now -- run_scorers.sb_cs_allowed_for, shown on the Summary tab.)
   - "2 Out BB Score" / "Leadoff BB Score" (did THAT SPECIFIC walked
     runner later score) -- GBO's bases_before/bases_after model tracks
     base OCCUPANCY, not runner IDENTITY, so there's no way to trace one
@@ -45,6 +45,7 @@ from models import GamePitch, PitchType, Player, Game
 import strike_zone
 from pitch_type_config import FASTBALL_TYPES
 from game_stats import get_batter_hands, leadoff_pas as shared_leadoff_pas
+from plate_discipline import swstr_pct  # Dec 14 2026: one SwStr % formula app-wide
 
 # Pitch outcomes that reach the batter and get a swing/take decision --
 # used throughout to distinguish "a pitch was thrown" (all rows) from
@@ -70,6 +71,7 @@ NON_AB_OUTCOMES = {"BB", "IBB", "HBP", "Sac Bunt", "Sac Fly"}  # excluded from t
 # real season-specific set from a source he trusts more.
 WOBA_WEIGHTS = {"uBB": 0.69, "HBP": 0.72, "1B": 0.89, "2B": 1.27, "3B": 1.62, "HR": 2.10}
 from game_stats import FIP_CONSTANT  # Oct 2026 audit: was a separate MLB 3.10 here; one constant (4.72, D2) everywhere
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 # Staff-totals goal thresholds (Ryker, Sept 2026) -- see
 # compute_staff_game_totals below. Only these two of the five staff-
@@ -250,8 +252,8 @@ def _compute_header_stats(all_pitches, completed_pas, extras=None):
     # an 0-2 or 1-2 count -- the count on the PA's OWN final pitch (the
     # one that ended it), not any earlier pitch in the PA.
     zero_two_hits = sum(1 for pa in completed_pas if pa[-1].ab_outcome in HIT_AB_OUTCOMES and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
-    zero_two_barrel = sum(1 for pa in completed_pas if pa[-1].contact_quality == "Barreled/Squared Up" and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
-    one_two_barrel = sum(1 for pa in completed_pas if pa[-1].contact_quality == "Barreled/Squared Up" and pa[-1].balls_before == 1 and pa[-1].strikes_before == 2)
+    zero_two_barrel = sum(1 for pa in completed_pas if is_barrel(pa[-1]) and pa[-1].balls_before == 0 and pa[-1].strikes_before == 2)
+    one_two_barrel = sum(1 for pa in completed_pas if is_barrel(pa[-1]) and pa[-1].balls_before == 1 and pa[-1].strikes_before == 2)
 
     early_count, ahead_count, a3p_yes = _compute_early_ahead_a3p(completed_pas)
 
@@ -456,7 +458,7 @@ def _pitch_type_row(type_pitches, completed_pas, type_id, total_pitches_all_type
         "fps": fps, "first_pitch_thrown": len(first_pitches), "fps_pct": round(fps / len(first_pitches) * 100, 1) if first_pitches else None,
         "early": early, "ahead": ahead,
         "total_swings": len(swings), "whiffs": whiffs, "whiff_pct": round(whiffs / len(swings) * 100, 1) if swings else None,
-        "swstr_pct": round(whiffs / n * 100, 1) if n else None,
+        "swstr_pct": swstr_pct(type_pitches),
         "zone_swings": zone_swings, "zone_whiffs": zone_whiffs,
         "zone_whiff_pct": round(zone_whiffs / zw_swings * 100, 1) if (zone_swings is not None and zw_swings) else None,
         "chases": chases, "out_of_zone_reviewed": len(out_of_zone_reviewed) if out_of_zone_reviewed is not None else None,

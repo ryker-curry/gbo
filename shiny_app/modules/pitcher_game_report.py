@@ -231,7 +231,7 @@ DETAIL_COLUMN_GROUPS = {
     "Contact Allowed": [
         "Pitch Type", "Balls in Play", "Ground Ball %", "Fly Ball %",
         "Line Drive %", "Pop Up %", "Weak %", "Jammed %", "Off the End %",
-        "Clipped %", "Solid Contact %", "Barreled %", "Hard Hit %",
+        "Clipped %", "Topped %", "Under %", "Flare/Burner %", "Solid Contact %", "Barreled %", "Hard Hit %",
     ],
     "Results": [
         "Pitch Type", "E+A %", "A3P %",
@@ -351,10 +351,9 @@ def _pitch_shape_rows(pitches, rap_by_gp, stuff_baselines, pitcher, approach_mod
     column, same "shown anyway" philosophy as elsewhere, rather than
     being dropped from the table.
 
-    No separate Barrel % column -- GBO doesn't track batted-ball
-    exit velocity/launch angle, so there's no GBO equivalent to
-    substitute (Ryker's own call: substitute a real GBO equivalent
-    where one exists, skip what doesn't rather than fabricating it).
+    No Barrel % column in this shape table -- Barrel % lives with the
+    contact stats (Pitch Type Breakdown > Contact Allowed), Statcast-based
+    on SmartPark balls and the charter's call before (batted_ball.py).
 
     Stuff+ reuses pitch_grading.stuff_plus/arsenal_summary against the
     same team-wide baseline as the Arsenal table and Pitch Type
@@ -2198,10 +2197,9 @@ def pitcher_game_report_server(input, output, session, app_state):
     # games (season-wide, not just one outing) is planned for Pitcher
     # Profile, not built yet as of this section.
     #
-    # No Barrel % column anywhere here -- GBO doesn't track batted-ball
-    # exit velocity/launch angle, so there's no real GBO equivalent to
-    # substitute (Ryker's own call on the metric gap: substitute a real
-    # equivalent where one exists, skip what doesn't).
+    # No Barrel % column in this shape section -- Barrel % lives with the
+    # contact stats (batted_ball.py: Statcast on SmartPark balls, the
+    # charter's call before).
     # -------------------------------------------------------------------
 
     def _selected_pitcher_rapsodo_game_pitches(db):

@@ -107,7 +107,8 @@ _MIN_SCALE_HALF_RANGE = 0.05
 _ZONE_WIDTH = 2 * ZONE_HALF_WIDTH
 _ZONE_HEIGHT = ZONE_TOP - ZONE_BOTTOM
 
-_CONTACT_QUALITY_ORDER = ("Barreled/Squared Up", "Solid", "Clipped", "Off the End", "Jammed", "Weak", "Bunt")
+_CONTACT_QUALITY_ORDER = ("Barreled/Squared Up", "Barrel", "Solid", "Solid Contact", "Flare/Burner", "Clipped", "Off the End",
+                          "Jammed", "Under", "Topped", "Weak", "Bunt")  # Dec 14 2026: + Statcast categories
 
 
 def _cell_bounds(zone):

@@ -20,7 +20,7 @@ SmartPark game file builds an empty GBO game's whole pitch-by-pitch record:
   - PitchingChange rows for our pitching changes, and the game's score
 
 What SmartPark can't know, and stays a coach's job afterwards (Pitch Log):
-intended location, unearned runs, contact quality, and exactly where base
+intended location, unearned runs, and exactly where base
 runners stood (bases are estimated from hit results -- see warnings).
 
 Not yet checked against a real SmartPark export (built before install).
@@ -35,6 +35,7 @@ import math
 import re
 from datetime import datetime
 from types import SimpleNamespace
+from batted_ball import statcast_category, batted_ball_type_from_la
 
 import pandas as pd
 
@@ -485,10 +486,22 @@ def plan_game(rows, game, matcher, opponent_players=None, pitch_type_ids=None, r
 
         bb_type = bb_x = bb_y = None
         contact = None
+        ev = la = None
         if outcome == "In Play":
-            bb_type = cols.HIT_TYPE_MAP.get(norm(r.get("tagged_hit_type") or ""))
-            if norm(r.get("tagged_hit_type") or "") == "bunt":
-                contact = "Bunt"
+            # Dec 14 2026 (Ryker): batted balls come from SmartPark's
+            # measurements -- Statcast contact category from exit velo +
+            # launch angle, batted-ball type from launch angle (batted_ball.py).
+            # The operator's hit-type tag only fills in when launch angle is
+            # missing; a bunt tag always stays a bunt.
+            ev, la = r.get("exit_speed"), r.get("launch_angle")
+            ev = round(float(ev), 1) if ev is not None else None
+            la = round(float(la), 1) if la is not None else None
+            tagged = norm(r.get("tagged_hit_type") or "")
+            if tagged == "bunt":
+                contact, bb_type = "Bunt", "Ground Ball"
+            else:
+                contact = statcast_category(ev, la)
+                bb_type = batted_ball_type_from_la(la) or cols.HIT_TYPE_MAP.get(tagged)
             d, dist = r.get("direction"), r.get("distance")
             if d is not None and dist is not None:
                 a = math.radians(d * cols.DIRECTION_SIGN)
@@ -505,7 +518,7 @@ def plan_game(rows, game, matcher, opponent_players=None, pitch_type_ids=None, r
             "location_source": "smartpark" if px is not None and pz is not None else None,
             "pitch_zone": derive_old_zone(px, pz) if px is not None and pz is not None else None,
             "pitch_outcome": outcome, "contact_quality": contact,
-            "batted_ball_type": bb_type, "batted_ball_x": bb_x, "batted_ball_y": bb_y,
+            "batted_ball_type": bb_type, "batted_ball_x": bb_x, "batted_ball_y": bb_y, "exit_velo": ev, "launch_angle": la,
             "is_pitch": True, "ends_plate_appearance": ends_pa, "ab_outcome": ab,
             "outs_after": None, "bases_after": None, "runs_scored_on_play": 0, "unearned_runs_on_play": 0,
             "_row": r, "_pitcher_id": pitcher_id, "_batter_id": our_player if side else opponent_our_player,

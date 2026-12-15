@@ -148,6 +148,7 @@ from analytics.bullpen_metrics import (
 )
 from visualizations.bullpen_charts import movement_chart, release_point_chart, color_for_pitch_label
 from visualizations.pitcher_graphic import pitcher_release_svg
+from analytics import d2_percentiles as d2p  # Dec 14 2026: D2 percentile badges
 import release_graphics
 from visualizations.attack_zones_chart import attack_zones_figure
 from pitch_location_stats import compute_attack_zones
@@ -370,7 +371,23 @@ def _adv_sw(t):
     return ui.span(class_="gbo-adv-sw", style=f"background:{get_pitch_color(t)};")
 
 
-def _adv_hero(mine, prev, pct):
+# Dec 14 2026: adv_stats metric id -> D2 percentile stat (analytics/d2_percentiles.py).
+ADV_TO_D2 = {"k_pct": "K%", "bb_pct": "BB%", "kbb_pct": "K-BB%", "oba": "OBA", "woba": "wOBA", "fip": "FIP"}
+
+
+def _adv_d2(mine, qualifies):
+    """{metric id: D2 percentile} when he has 15+ IP, else {}."""
+    if not qualifies:
+        return {}
+    out = {}
+    for mid, stat in ADV_TO_D2.items():
+        v = mine.get(mid)
+        if v is not None:
+            out[mid] = d2p.percentile("pitchers", stat, v)
+    return out
+
+
+def _adv_hero(mine, prev, pct, d2=None):
     keys = ["kbb_pct", "csw_pct", "whiff_pct", "woba", "rs100"]
     meta = {m[0]: m for m in adv_stats.METRICS}
     tiles = []
@@ -382,13 +399,13 @@ def _adv_hero(mine, prev, pct):
         d = _adv_delta(v - prev[k], direction, kind) if prev and prev.get(k) is not None else None
         tiles.append(ui.div(
             ui.div(lab, class_="gbo-adv-kpi-label"),
-            ui.div(_adv_fmt(v, kind), _adv_badge(pct.get(k)), class_="gbo-adv-kpi-value"),
+            ui.div(_adv_fmt(v, kind), _adv_badge(pct.get(k)), ui_helpers.d2_badge((d2 or {}).get(k)), class_="gbo-adv-kpi-value"),
             ui.div(d[0] + " vs last season", class_=f"gbo-adv-delta {d[1]}") if d else None,
             class_="gbo-adv-kpi"))
     return ui.div(*tiles, class_="gbo-adv-hero")
 
 
-def _adv_percentile_panel(mine, prev, pct, pool):
+def _adv_percentile_panel(mine, prev, pct, pool, d2=None):
     """Savant-style percentile sliders: label, colored track + badge, value, change."""
     rows = [ui.div(ui.div("", class_="gbo-pctbar-label"), ui.div("Staff percentile", class_="gbo-pctbar-header-pct"),
                    ui.div("Value", class_="gbo-pctbar-header-raw"),
@@ -408,11 +425,13 @@ def _adv_percentile_panel(mine, prev, pct, pool):
                            ui.div(str(p), class_="gbo-pctbar-badge", style=f"left:{p}%;background:{fill};color:{text};"),
                            class_="gbo-pctbar-track")
         rows.append(ui.div(ui.div(lab, class_="gbo-pctbar-label"), track,
-                           ui.div(_adv_fmt(v, kind), class_="gbo-pctbar-raw"),
+                           ui.div(_adv_fmt(v, kind), ui_helpers.d2_badge((d2 or {}).get(mid)), class_="gbo-pctbar-raw"),
                            ui.div(d[0] if d else "", class_=f"gbo-adv-chg gbo-adv-delta {d[1] if d else ''}"),
                            class_="gbo-pctbar-row"))
     cap = (f"Against {pool} staff pitchers in the same window. Red = better than most, blue = worse."
            if pct else "Staff ranks need at least 3 other pitchers with 40+ pitches in this window.")
+    if d2:
+        cap += " " + (ui_helpers.d2_pool_note("pitchers") or "")
     return ui_helpers.card(ui.div(*rows, class_="gbo-pctbar-group gbo-adv-pct"), ui.p(cap, class_="text-muted small", style="margin:8px 0 0;"),
                            title="Percentile rankings")
 
@@ -530,6 +549,9 @@ def _adv_stats_body(db, pid, pitches, staff_pitches=None, prev_pitches=None, pre
     hands = {h: adv_stats.season_metrics([p for p in pitches if p.opponent_hand == h]) for h in ("R", "L")}
     hands = {h: m for h, m in hands.items() if m}
     notes = adv_stats.takeaways(mine, pct, prev, prev_pct, breakdown, grid, tto, hands)
+    # Dec 14 2026: D2 percentiles beside the staff ones (15+ IP, like the D2 plus stats).
+    from game_stats import compute_pitching_line
+    d2 = _adv_d2(mine, d2p.qualifies_pitcher(compute_pitching_line(pitches)))
 
     sub = (f"{mine['pitches']} pitches · {mine['bf']} batters faced · charted games only"
            + (f" · changes vs {prev_label}" if prev else "") + (f" · {window_note}" if window_note else ""))
@@ -547,8 +569,8 @@ def _adv_stats_body(db, pid, pitches, staff_pitches=None, prev_pitches=None, pre
     return ui.div(
         ui.tags.style(ADV_CSS),
         header,
-        _adv_hero(mine, prev, pct),
-        ui.div(_adv_percentile_panel(mine, prev, pct, pool),
+        _adv_hero(mine, prev, pct, d2),
+        ui.div(_adv_percentile_panel(mine, prev, pct, pool, d2),
                ui.div(_adv_takeaways(notes), *splits, style="display:grid;gap:16px;align-content:start;"),
                class_="gbo-adv-two"),
         _adv_arsenal(breakdown, type_pct),
@@ -1534,7 +1556,7 @@ def pitcher_profile_server(input, output, session, app_state):
 
                 ip_dec = line.get("IP (decimal)") or 0
                 plus = ui_helpers.plus_stat_cards(league_baselines.pitching_plus(line), league_baselines.PITCHING_PLUS_ORDER,
-                                                  league_baselines.pitching_actuals(line))
+                                                  league_baselines.pitching_actuals(line), d2p.plus_card_pcts_pitching(line))
                 sections.append(ui.p(ui.strong("Compared with D2 (100 = D2 average, higher is better)")))
                 if ip_dec < PLUS_MIN_IP:
                     sections.append(ui.p(f"Only {line['IP']} innings -- these swing wildly until about {PLUS_MIN_IP} "
@@ -2266,13 +2288,17 @@ def pitcher_profile_server(input, output, session, app_state):
         mix = results_view.contact_mix(mine)
         bars = []
         for m in mix:
-            segs = "".join(f'<span class="gbo-cq-{lbl.split()[0].lower()}" style="width:{pct}%" title="{lbl} {pct:.0f}%">'
+            segs = "".join(f'<span class="gbo-cq-{lbl.split()[0].lower().replace("/", "-")}" style="width:{pct}%" title="{lbl} {pct:.0f}%">'
                            f'{lbl if pct >= 22 else ""}</span>' for lbl, pct in m["parts"] if pct)
             if m["unrated"] >= 1:
                 segs += f'<span class="gbo-cq-none" style="width:{m["unrated"]}%" title="Not rated {m["unrated"]:.0f}%"></span>'
             bars.append(f'<div class="gbo-cq-row"><div class="gbo-cq-lbl">{m["type"]}<span>{m["bip"]} in play</span></div>'
                         f'<div class="gbo-cq-bar">{segs}</div></div>')
-        legend = "".join(f'<span><i class="gbo-cq-{lbl.split()[0].lower()}"></i>{lbl}</span>' for _k, lbl in results_view.CONTACT_ORDER)
+        # Dec 14 2026: legend lists only the categories in use (charted seasons
+        # use GBO's grades, SmartPark seasons use Statcast's).
+        used = {lbl for m in mix for lbl, pct in m["parts"] if pct}
+        legend = "".join(f'<span><i class="gbo-cq-{lbl.split()[0].lower().replace("/", "-")}"></i>{lbl}</span>'
+                         for _k, lbl in results_view.CONTACT_ORDER if lbl in used)
         s2 = ui.div(
             ui.h6("How hard they hit it", class_="gbo-seq-h"),
             ui.p("Every ball in play on that pitch, by contact quality -- left side (weak, jammed, off the end, "

@@ -28,7 +28,8 @@ import chart_helpers
 # Kept in sync with hitter_tracking.py's canonical copy of this dict.
 # ("Bunt" is inert here -- HitterSwing/practice data never has it -- but
 # kept for parity since it's never a Hitter Tracking option to begin with.)
-CONTACT_QUALITY_SCORE = {"Barreled/Squared Up": 3, "Solid": 2, "Weak": 1, "Jammed": 1, "Off the End": 1, "Clipped": 1, "Miss": 0, "Bunt": 1}
+# Dec 14 2026: one score table for clicked and Statcast (SmartPark) categories -- batted_ball.py.
+from batted_ball import CONTACT_SCORE as CONTACT_QUALITY_SCORE
 
 
 def _compute_zone_scores(swings):

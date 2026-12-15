@@ -27,6 +27,7 @@ from analytics.hitter_insights import family, HARD_CONTACT
 from analytics.bullpen_metrics import _pitch_level_arm_angle
 from analytics import slider_fit
 from plate_discipline import SWING_OUTCOMES, WHIFF_OUTCOMES
+from batted_ball import is_hard_hit, is_barrel  # Dec 14 2026: SmartPark-aware contact grading
 
 RIDE_IN = 16.0
 SINK_IN = 10.0
@@ -74,7 +75,7 @@ def _rates(ps):
     wh = [p for p in sw if p.pitch_outcome in WHIFF_OUTCOMES]
     csw = [p for p in ps if p.pitch_outcome in ("Called Strike", "Swing and Miss")]
     bip = [p for p in ps if p.pitch_outcome == "In Play"]
-    hard = [p for p in bip if (p.contact_quality or "") in HARD_CONTACT]
+    hard = [p for p in bip if is_hard_hit(p)]
     rv = [float(p.run_value) for p in ps if p.run_value is not None]
 
     def pct(a, b):

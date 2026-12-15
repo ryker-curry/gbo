@@ -624,13 +624,25 @@ def register_game_tracking_pitch_log(
                     # read at save time), so always showing them and saving only
                     # what's relevant (see _save_pitch_log_edit) is the simpler,
                     # safer choice here rather than a second nested render block.
-                    edit_children.append(ui.input_select("gt_pl_edit_cq", "Contact quality (optional -- only meaningful if swung at)", choices=["-- N/A --"] + CONTACT_QUALITY_OPTIONS, selected=p.contact_quality or "-- N/A --"))
+                    # Dec 14 2026 (Ryker): a ball SmartPark measured isn't clicked --
+                    # contact (Statcast category), batted-ball type and landing
+                    # spot all come from the tracking; shown read-only here.
+                    measured = getattr(p, "exit_velo", None) is not None
+                    if measured:
+                        la_txt = f", {float(p.launch_angle):.0f}°" if getattr(p, "launch_angle", None) is not None else ""
+                        edit_children.append(ui.p(
+                            f"SmartPark: {float(p.exit_velo):.1f} mph{la_txt} -- {p.contact_quality or 'not classified'}, "
+                            f"{p.batted_ball_type or 'type unknown'}. Contact and landing spot come from the tracking.",
+                            class_="small text-muted mb-2"))
+                    else:
+                        edit_children.append(ui.input_select("gt_pl_edit_cq", "Contact quality (optional -- only meaningful if swung at)", choices=["-- N/A --"] + CONTACT_QUALITY_OPTIONS, selected=p.contact_quality or "-- N/A --"))
                     edit_children.append(ui.input_checkbox("gt_pl_edit_sword", "Sword (ugly, off-balance swing)", value=p.is_sword))
-                    edit_children.append(ui.input_select("gt_pl_edit_bbt", "Batted ball type (optional -- only meaningful if In Play)", choices=["-- N/A --", "Ground Ball", "Line Drive", "Fly Ball", "Pop Up"], selected=p.batted_ball_type or "-- N/A --"))
-                    edit_children.append(ui.layout_columns(
-                        ui.input_numeric("gt_pl_edit_bbx", "Feet right of CF line", value=float(p.batted_ball_x) if p.batted_ball_x is not None else None, step=5.0),
-                        ui.input_numeric("gt_pl_edit_bby", "Feet from home toward OF", value=float(p.batted_ball_y) if p.batted_ball_y is not None else None, step=5.0),
-                    ))
+                    if not measured:
+                        edit_children.append(ui.input_select("gt_pl_edit_bbt", "Batted ball type (optional -- only meaningful if In Play)", choices=["-- N/A --", "Ground Ball", "Line Drive", "Fly Ball", "Pop Up"], selected=p.batted_ball_type or "-- N/A --"))
+                        edit_children.append(ui.layout_columns(
+                            ui.input_numeric("gt_pl_edit_bbx", "Feet right of CF line", value=float(p.batted_ball_x) if p.batted_ball_x is not None else None, step=5.0),
+                            ui.input_numeric("gt_pl_edit_bby", "Feet from home toward OF", value=float(p.batted_ball_y) if p.batted_ball_y is not None else None, step=5.0),
+                        ))
                     edit_children.append(ui.input_text("gt_pl_edit_notes", "Notes (optional)", value=p.notes or ""))
 
                     # -- Plate-appearance / count-affecting fields (Sept
@@ -1077,6 +1089,15 @@ def register_game_tracking_pitch_log(
                 values["batted_ball_type"] = None
                 values["batted_ball_x"] = None
                 values["batted_ball_y"] = None
+
+            # Dec 14 2026: a SmartPark-measured ball keeps SmartPark's contact
+            # category, batted-ball type and landing spot (the inputs aren't
+            # shown for it, so stale input values must not overwrite them).
+            if getattr(pitch, "exit_velo", None) is not None and outcome == "In Play":
+                values["contact_quality"] = pitch.contact_quality
+                values["batted_ball_type"] = pitch.batted_ball_type
+                values["batted_ball_x"], values["batted_ball_y"] = pitch.batted_ball_x, pitch.batted_ball_y
+                values["is_sword"] = bool(input.gt_pl_edit_sword()) if "gt_pl_edit_sword" in input else bool(pitch.is_sword)
 
             # -- Plate-appearance / count-affecting fields (see module
             # docstring). Gated by the ends-plate-appearance checkbox,

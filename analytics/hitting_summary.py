@@ -16,8 +16,8 @@ the pieces those don't already have:
                     beat the bases before it.
   Game trend        QAB % and OPS game by game, with a rolling 5-game line
 
-Hard-Hit % is the charter's contact call (Barreled/Squared Up + Solid) --
-GBO has no exit velocity.
+Hard-Hit % (batted_ball.is_hard_hit): exit velo 95+ on SmartPark balls, the
+charter's Barreled/Squared Up + Solid call on earlier seasons.
 """
 
 from collections import OrderedDict

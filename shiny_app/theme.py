@@ -1063,6 +1063,7 @@ body { max-width: 100%; }
 .gbo-cq-bar span { display: flex; align-items: center; justify-content: center; font-size: .68rem; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; }
 .gbo-cq-weak { background: #2F6FB0; } .gbo-cq-jammed { background: #4A86C5; } .gbo-cq-off { background: #6E9FD3; }
 .gbo-cq-clipped { background: #8FA3B8; } .gbo-cq-solid { background: #D9822B; } .gbo-cq-barreled { background: #BF1E2D; }
+.gbo-cq-topped { background: #3B7BBE; } .gbo-cq-under { background: #5E93CC; } .gbo-cq-flare-burner { background: #C9A227; }
 .gbo-cq-none { background: repeating-linear-gradient(45deg, #333 0 4px, #222 4px 8px); }
 .gbo-cq-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: .72rem; color: var(--gbo-text-muted); margin-top: 4px; }
 .gbo-cq-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
