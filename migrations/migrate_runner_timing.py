@@ -14,6 +14,7 @@ pitch) -- the steal replay races the two:
   - from_base (1 = stealing 2nd, 2 = stealing 3rd; the base he started on for a pickoff)
   - runner_first_move_s / runner_arrival_s: seconds into the AWRE clip
   - runner_time: first move -> bag (arrival - first move when not given)
+  - runner_lead_ft / runner_lead_at_release_ft: lead off the bag, feet (Dec 15 2026)
 Throw arrival (where the throw got to the bag):
   - arrival_side: runner side / on line / away side
   - arrival_height: high / chest / tag height / short hop / in dirt
@@ -47,6 +48,8 @@ SQL = [
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS runner_first_move_s NUMERIC(7, 3)",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS runner_arrival_s NUMERIC(7, 3)",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS runner_time NUMERIC(5, 3)",
+    "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS runner_lead_ft NUMERIC(5, 1)",
+    "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS runner_lead_at_release_ft NUMERIC(5, 1)",
     "CREATE INDEX IF NOT EXISTS ix_catcher_throw_runner_player ON catcher_throw_timing (runner_player_id)",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS arrival_side VARCHAR(12)",
     "ALTER TABLE catcher_throw_timing ADD COLUMN IF NOT EXISTS arrival_height VARCHAR(12)",

@@ -25,6 +25,8 @@ throwdowns). Column names (order doesn't matter, extra columns are ignored):
     runner_first_move  seconds into the clip, runner's first move toward the base
     runner_arrival     seconds into the clip, runner reaches the bag (or the tag)
     runner_time        seconds, first move -> bag (arrival - first move when blank)
+    runner_lead        feet off the bag (optional)
+    runner_lead_at_release  feet off the bag when the pitch was released (optional)
 
   Throw arrival (optional, any throw):
     arrival_side       runner side / on line / away side
@@ -137,7 +139,7 @@ def from_timer_rows(rows):
                         "transfer": r.get("exch") or _diff(mitt, rel), "throw": r.get("flight") or _diff(rel, glove),
                         "result": result if ttype != "throwdown" else "",
                         "runner_name": r.get("runner") or "", "runner_team": r_team,
-                        "runner_first_move": rfm, "runner_arrival": bag,
+                        "runner_first_move": rfm, "runner_arrival": bag, "runner_lead": r.get("lead"), "runner_lead_at_release": r.get("leadrel"),
                         "pitcher_name": r.get("pitcher") or "", "pitcher_team": r_team if ttype != "throwdown" else "",
                         "pitcher_first_move": pfm, "time_to_plate": r.get("ttp") or _diff(pfm, mitt)})
         elif typ == "steal":
@@ -152,14 +154,14 @@ def from_timer_rows(rows):
                             "pitcher_name": r.get("pitcher") or "", "pitcher_team": d_team,
                             "move": _diff(pfm, prel), "throw": _diff(prel, glove), "pickoff_first_move": pfm,
                             "result": result, "runner_name": r.get("runner") or "", "runner_team": r_team,
-                            "runner_first_move": rfm, "runner_arrival": bag, "from_base": str(frm),
+                            "runner_first_move": rfm, "runner_arrival": bag, "runner_lead": r.get("lead"), "runner_lead_at_release": r.get("leadrel"), "from_base": str(frm),
                             "catcher_name": "", "catcher_team": ""})
             elif crel is not None:                              # steal attempt where the catcher threw
                 out.append({**common, "thrower": "catcher", "throw_type": "steal", "base": str(to or 2),
                             "catcher_name": r.get("catcher") or "", "catcher_team": d_team,
                             "transfer": _diff(mitt, crel), "throw": _diff(crel, glove), "result": result,
                             "runner_name": r.get("runner") or "", "runner_team": r_team,
-                            "runner_first_move": rfm, "runner_arrival": bag,
+                            "runner_first_move": rfm, "runner_arrival": bag, "runner_lead": r.get("lead"), "runner_lead_at_release": r.get("leadrel"),
                             "pitcher_name": r.get("pitcher") or "", "pitcher_team": d_team,
                             "pitcher_first_move": pfm, "time_to_plate": r.get("ttp") or _diff(pfm, mitt)})
     return out
@@ -197,6 +199,9 @@ def build_records(rows, game_date):
         r_time = _num(r.get("runner_time"))
         if r_time is None and r_first is not None and r_arr is not None:
             r_time = round(r_arr - r_first, 3)
+        lead, lead_rel = _num(r.get("runner_lead")), _num(r.get("runner_lead_at_release"))
+        lead = lead if lead is not None and 2 <= lead <= 35 else None          # feet; anything else is a mis-tag
+        lead_rel = lead_rel if lead_rel is not None and 2 <= lead_rel <= 45 else None
         r_name = (r.get("runner_name") or "").strip() or None
         r_team = (r.get("runner_team") or "").strip() or None
         base_to = _int(r.get("base")) or (2 if ttype != "pickoff" else 1)
@@ -224,6 +229,7 @@ def build_records(rows, game_date):
             "from_base": _int(r.get("from_base")) or (base_to - 1 if ttype == "steal" and base_to in (2, 3) else
                                                      (base_to if ttype == "pickoff" else None)),
             "runner_first_move_s": r_first, "runner_arrival_s": r_arr, "runner_time": r_time,
+            "runner_lead_ft": lead, "runner_lead_at_release_ft": lead_rel,
             "source_uid": uid[:80], "awre_game_id": game, "awre_log_id": log,
             "awre_share_url": r.get("share_url") or None, "game_date": game_date,
             "catcher_name": name, "catcher_team": team, "is_our_catcher": team == OUR_TEAM,

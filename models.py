@@ -3012,6 +3012,8 @@ class CatcherThrowTiming(Base):
     runner_first_move_s = Column(Numeric(7, 3), nullable=True)   # seconds into the AWRE clip
     runner_arrival_s = Column(Numeric(7, 3), nullable=True)
     runner_time = Column(Numeric(5, 3), nullable=True)    # first move -> bag
+    runner_lead_ft = Column(Numeric(5, 1), nullable=True)            # lead off the bag (Game Video Timer "lead")
+    runner_lead_at_release_ft = Column(Numeric(5, 1), nullable=True)  # lead when the pitch was released ("leadrel")
     # where the throw arrived at the bag (side relative to the runner's path, height)
     arrival_side = Column(String(12), nullable=True)      # runner side / on line / away side
     arrival_height = Column(String(12), nullable=True)    # high / chest / tag height / short hop / in dirt

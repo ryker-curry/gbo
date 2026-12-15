@@ -118,7 +118,7 @@ function build(p){
                    ['2B',p.to===2?[30,136]:[30,136]],['1B',[FIRST[0]-2,FIRST[1]+4]],[p.to===2?'3B':'SS',p.to===2?[-66,90]:[-34,136]]],
       marks:[[tCatch,[22,-6],`Time to plate ${p.ttp.toFixed(2)}`],[tCRel,[-36,10],`Exchange ${p.transfer.toFixed(2)}`],[tBag,[bag[0]+(p.to===2?-36:-12),bag[1]+14],`Ball at ${p.to===2?'2nd':'3rd'} ${tBag.toFixed(2)}`],
              [tRun,[bag[0]+(p.to===2?34:10),bag[1]-12],`Runner ${tRun.toFixed(2)}`]],
-      parts:`Pop time <b>${(p.transfer+p.throw).toFixed(2)} s</b> (exchange ${p.transfer.toFixed(2)} + throw ${p.throw.toFixed(2)}) · Time to plate <b>${p.ttp.toFixed(2)} s</b><br>Runner <b>${p.rtime.toFixed(2)} s</b> first move to bag · ${p.jump>=0?'jump':'broke early by'} ${Math.abs(p.jump).toFixed(2)} s · lead not tracked (drawn at ${p.lead} ft)`};
+      parts:`Pop time <b>${(p.transfer+p.throw).toFixed(2)} s</b> (exchange ${p.transfer.toFixed(2)} + throw ${p.throw.toFixed(2)}) · Time to plate <b>${p.ttp.toFixed(2)} s</b><br>Runner <b>${p.rtime.toFixed(2)} s</b> first move to bag · ${p.jump>=0?'jump':'broke early by'} ${Math.abs(p.jump).toFixed(2)} s · ${p.lead_tracked?`lead <b>${(+p.lead).toFixed(1)} ft</b>${p.lead_rel!=null?` (${(+p.lead_rel).toFixed(1)} ft at release)`:''}`:`lead not tracked (drawn at ${p.lead} ft)`}`};
   }
   if(p.type==='throwdown'){
     const to3=p.to===3, bag=to3?THIRD:SECOND, cover=to3?[THIRD[0]+3,THIRD[1]+1]:[SECOND[0]-2,SECOND[1]-3], tRel=p.transfer, tBag=p.transfer+p.throw;
@@ -140,7 +140,7 @@ function build(p){
       ball:t=>{ if(t<tRel) return null; if(t<tBag){const f=(t-tRel)/p.throw;return {pos:P(rel,cover,f),h:5+3*Math.sin(Math.PI*f)};} return {pos:cover,h:2};},
       fielders:t=>[['P',t<tRel?MOUND:P(MOUND,rel,clamp(t/tRel,0,1))],['C',[0,-3]],['1B',cover],['2B',[30,136]],['SS',[-34,136]],['3B',[-66,90]]],
       marks:[[tRel,[34,70],`Release ${p.move.toFixed(2)}`],[tBag,[FIRST[0]+30,FIRST[1]+10],`Ball at 1st ${tBag.toFixed(2)}`],[tBack,[FIRST[0]+30,FIRST[1]-8],`Runner back ${tBack.toFixed(2)}`]],
-      parts:`Pitcher: move to release <b>${p.move.toFixed(2)} s</b> + throw ${p.throw.toFixed(2)} s = ${tBag.toFixed(2)} s · Runner <b>${p.lead} ft</b> lead, read it at ${p.react.toFixed(2)} s, back in ${p.rtime.toFixed(2)} s`};
+      parts:`Pitcher: move to release <b>${p.move.toFixed(2)} s</b> + throw ${p.throw.toFixed(2)} s = ${tBag.toFixed(2)} s · Runner <b>${(+p.lead).toFixed(1)} ft</b> lead${p.lead_tracked?'':' (standard, not tracked)'}, read it at ${p.react.toFixed(2)} s, back in ${p.rtime.toFixed(2)} s`};
   }
   // catcher back-pick at 1st: pitch, catch, quick throw to 1B vs runner diving back from his secondary lead
   const dir=[(FIRST[0]-SECOND[0])/BASE,(FIRST[1]-SECOND[1])/BASE], start=[FIRST[0]-dir[0]*p.lead,FIRST[1]-dir[1]*p.lead];
@@ -155,7 +155,7 @@ function build(p){
              if(t<tCRel) return {pos:[0,-1.5],h:3}; if(t<tBag){const f=(t-tCRel)/p.throw;return {pos:P([0,-.5],cover,f),h:5+5*Math.sin(Math.PI*f)};} return {pos:cover,h:2};},
     fielders:t=>[['P',t<tRel?MOUND:[1.2,58]],['C',t<tCatch?[0,-3]:[0,-.5]],['1B',P([FIRST[0]+6,FIRST[1]+14],cover,clamp((t-tCatch+.3)/.6,0,1))],['2B',[30,136]],['SS',[-34,136]],['3B',[-66,90]]],
     marks:[[tCatch,[22,-6],`Pitch in mitt ${p.ttp.toFixed(2)}`],[tBag,[FIRST[0]+30,FIRST[1]+10],`Ball at 1st ${tBag.toFixed(2)}`],[tBack,[FIRST[0]+30,FIRST[1]-8],`Runner back ${tBack.toFixed(2)}`]],
-    parts:`Catcher: exchange <b>${p.transfer.toFixed(2)} s</b> + throw ${p.throw.toFixed(2)} s · Runner <b>${p.lead} ft</b> secondary lead, read it at ${p.react.toFixed(2)} s, back in ${p.rtime.toFixed(2)} s`};
+    parts:`Catcher: exchange <b>${p.transfer.toFixed(2)} s</b> + throw ${p.throw.toFixed(2)} s · Runner <b>${(+p.lead).toFixed(1)} ft</b> ${p.lead_tracked?'lead':'secondary lead (standard, not tracked)'}, read it at ${p.react.toFixed(2)} s, back in ${p.rtime.toFixed(2)} s`};
 }
 
 /* ---------- field drawing ---------- */

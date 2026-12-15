@@ -16,8 +16,9 @@ timed, no estimates:
                  move back minus the pickoff's first move) + time back
 
 Result: the charted out/safe when given, else whichever clock won. Throw
-arrival (side / height) rides along when tagged. Lead distance isn't tracked,
-so the drawing uses a standard lead and says so.
+arrival (side / height) rides along when tagged. Lead distance comes from the
+Game Video Timer's lead tag when there is one; otherwise the drawing uses a
+standard lead and says so.
 
 Pure-ish: one query function (timed_plays) + plain dict building.
 """
@@ -67,7 +68,10 @@ def build_play(r, vpt, names, game_label):
                 catcher_id=r.player_id, runner_id=r.runner_player_id,
                 pitcher_id=(r.pitcher_player_id if (r.thrower == "pitcher" or r.pitcher_name) else (vpt.player_id if vpt is not None else None)),
                 arr=[r.arrival_side, r.arrival_height] if (r.arrival_side and r.arrival_height) else None,
-                result=r.result, review=r.review_status, link=r.awre_share_url)
+                result=r.result, review=r.review_status, link=r.awre_share_url,
+                lead_tracked=getattr(r, "runner_lead_ft", None) is not None,
+                lead_rel=_f(getattr(r, "runner_lead_at_release_ft", None)))
+    tagged_lead = _f(getattr(r, "runner_lead_ft", None))
     if r.throw_type == "throwdown":
         if tr is None or th is None:
             return None
@@ -82,19 +86,19 @@ def build_play(r, vpt, names, game_label):
         to = r.base if r.base in (2, 3) else 2
         jump = round(float(r.runner_first_move_s) - pfm, 3)
         play = {**base, "type": "steal", "to": to, "ttp": ttp, "transfer": tr, "throw": th,
-                "jump": jump, "rtime": float(r.runner_time), "lead": STD_LEAD.get(to - 1, 12)}
+                "jump": jump, "rtime": float(r.runner_time), "lead": tagged_lead or STD_LEAD.get(to - 1, 12)}
     elif r.thrower == "pitcher":
         if None in (_f(r.move_s), th, _f(r.runner_time), _f(r.runner_first_move_s), _f(r.pickoff_first_move_s)):
             return None
         react = round(float(r.runner_first_move_s) - float(r.pickoff_first_move_s), 3)
         play = {**base, "type": "ppick", "to": r.base or 1, "move": float(r.move_s), "throw": th, "react": max(react, 0.0),
-                "rtime": float(r.runner_time), "lead": PICK_LEAD["pitcher"]}
+                "rtime": float(r.runner_time), "lead": tagged_lead or PICK_LEAD["pitcher"]}
     else:   # catcher back-pick
         if None in (tr, th, _f(r.runner_time), _f(r.runner_first_move_s), ttp, pfm):
             return None
         react = round(float(r.runner_first_move_s) - pfm, 3)
         play = {**base, "type": "pickoff", "to": r.base or 1, "ttp": ttp, "transfer": tr, "throw": th,
-                "react": max(react, 0.0), "rtime": float(r.runner_time), "lead": PICK_LEAD["catcher"]}
+                "react": max(react, 0.0), "rtime": float(r.runner_time), "lead": tagged_lead or PICK_LEAD["catcher"]}
     # result: charted, else the clocks
     d = play.get("ttp", 0) + (play.get("transfer") or 0) + play["throw"] if play["type"] != "ppick" else play["move"] + play["throw"]
     rr = (play.get("jump", 0) + play["rtime"]) if play["type"] == "steal" else (play["react"] + play["rtime"])
