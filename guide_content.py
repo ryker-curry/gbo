@@ -550,6 +550,42 @@ GUIDE += [
                 "Pair it with Results / Stuff+ trends: is the pitch he's throwing more actually working?"],
         "good": ["Usage moving toward the pitches that grade and play best."],
     },
+    {
+        "key": "game_rating", "title": "Game ratings (process and result stars)", "who": "all",
+        "pages": ["Pitcher Game Breakdown", "Hitter Game Breakdown", "Team Game Report"],
+        "shows": "Two 1-to-5 star ratings for each game: Process (what you controlled) and Result (what happened). "
+                 "A 3.3 shows three full stars and a third of the fourth.",
+        "use": [
+            "Process -- pitchers: strike %, CSW %, command (how far you missed the called spot), fastball velo vs "
+            "your own average, and hard contact allowed (counts double). Hitters: swing decisions, zone contact, "
+            "whiff % and hard contact.",
+            "Result -- the runs you saved (pitchers) or created (hitters), from run expectancy.",
+            "Each rating compares you to comparable outings this season: starts vs starts, relief vs relief, "
+            "intrasquads vs intrasquads. 3.5 is a typical day; a 5 is the top 10%.",
+            "Short outings get pulled toward the middle -- a clean three-batter inning can rate well, but not "
+            "automatically at the top.",
+            "What drove it names your biggest strength and biggest drag that game, and how many comparable outings "
+            "you beat on each.",
+            "Process and result don't always match. A good process with a poor result is still a good day's work; "
+            "a good result on a poor process is a warning sign.",
+        ],
+        "good": ["Process at 3.5 or higher most games -- results follow a good process over a season."],
+    },
+    {
+        "key": "game_rating_tags", "title": "Game rating tags (coach board)", "who": "staff",
+        "pages": ["Team Game Report"],
+        "shows": "Team Game Report > Ratings: every player in one game, best first, with a tag for how process and "
+                 "result line up (split at 3.5). Tags are staff only.",
+        "use": [
+            "Earned: process and result both 3.5+. Unlucky: process 3.5+, result under. Lucky: result 3.5+, "
+            "process under. Needs work: both under.",
+            "Guardrail (*): a pitcher who allowed 75%+ hard contact on 4+ balls in play can't be Unlucky -- his tag "
+            "becomes Needs work; his ratings don't change.",
+            "Filter by tag to pull up every Unlucky outing for a conversation, or every Lucky one to watch.",
+            "Differences under half a point are normal game-to-game noise.",
+        ],
+        "good": ["Mostly Earned outings, and Unlucky ones treated as wins in the meeting room."],
+    },
 ]
 BY_KEY = {s["key"]: s for s in GUIDE}
 WHO_LABELS = {"all": "Everyone", "pitchers": "Pitchers", "hitters": "Hitters", "staff": "Coaches & staff"}

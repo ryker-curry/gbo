@@ -88,3 +88,22 @@ def test_season_ratings_on_seeded_db(seeded):
             assert r["result"] is None or 1.0 <= r["result"] <= 5.0
             assert r["process"] is None or 1.0 <= r["process"] <= 5.0
             assert r["tag"] in (None,) + gr.TAGS
+
+
+def test_drivers_name_best_and_worst():
+    row = {"process": 3.8, "p_strike": 0.9, "strike": 0.7, "p_csw": 0.5, "csw": 0.3,
+           "p_hard": 0.15, "hard": 0.6, "miss": None, "stuff": None}
+    d = gr.drivers(row, "pitcher")
+    assert d["best"]["key"] == "strike" and d["best"]["pct"] == 90
+    assert d["worst"]["key"] == "hard" and d["worst"]["value"] == "60%"
+    assert gr.drivers({"process": None}, "pitcher") is None
+    import game_rating_display as grd
+    assert grd.drivers_text(row, "pitcher", short=True) == "+ Strike % · − Hard contact allowed"
+    assert "better than 90%" in grd.drivers_text(row, "pitcher")
+
+
+def test_guide_has_game_rating_entries():
+    import guide_content
+    assert guide_content.BY_KEY["game_rating"]["who"] == "all"
+    assert guide_content.BY_KEY["game_rating_tags"]["who"] == "staff"
+    assert "Lucky" not in " ".join(guide_content.BY_KEY["game_rating"]["use"])   # tags stay off the player guide

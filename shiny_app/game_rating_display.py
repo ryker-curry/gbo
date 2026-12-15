@@ -95,6 +95,20 @@ def _inputs_line(row, side):
     return " · ".join(parts)
 
 
+def drivers_text(row, side, short=False):
+    from analytics import game_rating
+    d = game_rating.drivers(row, side)
+    if d is None:
+        return None
+    b, w = d["best"], d["worst"]
+    if short:
+        return f"+ {b['label']}" + (f" · − {w['label']}" if w else "")
+    txt = f"Best: {b['label']} ({b['value']}), better than {b['pct']}% of outings like it."
+    if w:
+        txt += f" Hurt most: {w['label']} ({w['value']}), better than {w['pct']}%."
+    return txt
+
+
 def player_card(row, season_avg, side, role_name):
     """row: analytics.game_rating row (or None). side: 'pitcher' | 'hitter'."""
     if not can_see(role_name):
@@ -120,12 +134,15 @@ def player_card(row, season_avg, side, role_name):
     return ui_helpers.card(
         ui.div(_tile("Process", row["process"], proc_sub), _tile("Result", row["result"], "What happened"),
                style="display:flex;gap:12px;flex-wrap:wrap;"),
+        ui.p(ui.strong("What drove it: "), drivers_text(row, side), style="margin:10px 0 0;font-size:.9rem;")
+        if drivers_text(row, side) else None,
         ui.p(sample, class_="text-muted small", style="margin:8px 0 0;"),
         ui.p(avg_txt, class_="text-muted small", style="margin:2px 0 0;") if avg_txt else None,
         ui.p(_inputs_line(row, side), class_="text-muted small", style="margin:2px 0 0;") if staff else None,
         ui.p("1 to 5 vs. comparable outings this season; 3.5 is a typical day. Short outings are pulled toward the "
              "middle. Differences under half a point are normal game-to-game noise.",
              class_="text-muted small", style="margin:6px 0 0;"),
+        ui.div(ui_helpers.how_to_link("game_rating", "How game ratings work"), style="margin-top:4px;"),
         title=title, right=right, small=True,
     )
 
@@ -137,7 +154,7 @@ def coach_board(rows, names, side, tag_filter=None):
     if not rows:
         return ui_helpers.empty_state("No rated outings for this game." if not tag_filter or tag_filter == "all"
                                       else f"No {tag_filter} outings in this game.")
-    head = ["Player", "Line", "Process", "Result", "Tag"]
+    head = ["Player", "Line", "Process", "Result", "Tag", "Drove it"]
     body = []
     for r in rows:
         if side == "pitcher":
@@ -150,6 +167,8 @@ def coach_board(rows, names, side, tag_filter=None):
             ui.tags.td(stars_with_number(r["process"])),
             ui.tags.td(stars_with_number(r["result"])),
             ui.tags.td(tag_chip(r.get("tag"), r.get("guardrail")), title=TAG_HELP.get(r.get("tag"), "")),
+            ui.tags.td(drivers_text(r, side, short=True) or "—", class_="small",
+                       title=drivers_text(r, side) or ""),
         ))
     table = ui.tags.table(ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in head])), ui.tags.tbody(*body),
                           class_="table table-sm")
@@ -161,6 +180,7 @@ def board_legend():
         "Process = what he controlled; Result = what happened (run value). 1 to 5 vs. comparable outings this "
         "season (starts and relief rated separately). Tags are staff only: ",
         *[ui.span(tag_chip(t), " ", TAG_HELP[t], " ") for t in TAG_CHIP],
-        "* = hard-contact guardrail.",
+        "* = hard-contact guardrail. Drove it: + biggest strength, − biggest drag (hover for numbers). ",
+        ui_helpers.how_to_link("game_rating", "How game ratings work"),
         class_="text-muted small",
     )

@@ -380,3 +380,44 @@ def season_average(db, season_id, player_id, side):
     rr = [r["result"] for r in rows if r["result"] is not None]
     return {"games": len(rows), "process": round(mean(pr), 1) if pr else None,
             "result": round(mean(rr), 1) if rr else None}
+
+
+# --- what drove it (Dec 15 2026, Ryker) ----------------------------------
+# One strength and one drag per outing, from the same percentiles the
+# process rating is built on (already compared within game type and pool).
+INPUT_LABELS = {
+    "pitcher": {
+        "strike": ("Strike %", lambda v: f"{100 * v:.0f}%"),
+        "csw": ("CSW %", lambda v: f"{100 * v:.0f}%"),
+        "miss": ("Command", lambda v: f"{v:.1f} in avg miss"),
+        "stuff": ("Fastball velo", lambda v: f"{v:+.1f} mph vs his avg"),
+        "hard": ("Hard contact allowed", lambda v: f"{100 * v:.0f}%"),
+    },
+    "hitter": {
+        "decision": ("Swing decisions", lambda v: f"{100 * v:.0f}% right"),
+        "zone_contact": ("Zone contact", lambda v: f"{100 * v:.0f}%"),
+        "whiff": ("Whiff %", lambda v: f"{100 * v:.0f}%"),
+        "hard": ("Hard contact", lambda v: f"{100 * v:.0f}%"),
+    },
+}
+
+
+def drivers(row, side):
+    """-> {"best": {...}, "worst": {...} or None}, each {key, label, value, pct}
+    (pct = share of comparable outings this one beat, 0-100). None when the
+    outing has no process rating."""
+    if row is None or row.get("process") is None:
+        return None
+    labels = INPUT_LABELS["pitcher" if side == "pitcher" else "hitter"]
+    got = []
+    for key, (label, fmt) in labels.items():
+        p, v = row.get("p_" + key), row.get(key)
+        if p is not None and v is not None:
+            got.append({"key": key, "label": label, "value": fmt(v), "pct": round(100 * p)})
+    if not got:
+        return None
+    got.sort(key=lambda d: d["pct"], reverse=True)
+    best, worst = got[0], got[-1]
+    if len(got) == 1 or worst["pct"] == best["pct"]:
+        worst = None
+    return {"best": best, "worst": worst}
