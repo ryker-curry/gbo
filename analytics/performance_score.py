@@ -76,7 +76,7 @@ diagnostic in pitch_grading.py was left open rather than guessed at.
 
 from statistics import mean, stdev
 
-from plate_discipline import WHIFF_OUTCOMES
+from plate_discipline import WHIFF_OUTCOMES, thrown_pitches
 
 MIN_BASELINE_PLAYERS = 5
 
@@ -93,7 +93,12 @@ def csw_pct(pitches):
     """Called-Strike-plus-Whiff %, off raw pitches -- same definition
     already used per pitch type in game_stats._pitch_type_row, just
     not otherwise available as a single number off
-    compute_pitching_line(). None if pitches is empty."""
+    compute_pitching_line(). None if pitches is empty.
+
+    Dec 16 2026: thrown pitches only -- intentional walks and pitch clock
+    violations (is_pitch=False) are not pitches, same rule as every other
+    CSW % in GBO (plate_discipline.thrown_pitches)."""
+    pitches = thrown_pitches(pitches)
     n = len(pitches)
     if not n:
         return None

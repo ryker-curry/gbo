@@ -34,7 +34,7 @@ from sqlalchemy.orm import joinedload
 
 from database import get_session
 from models import User, Role, Organization, Player
-from supabase_client import get_supabase_admin_client
+from supabase_client import find_auth_user_by_email, get_supabase_admin_client
 
 import ui_helpers
 
@@ -440,12 +440,9 @@ def user_management_server(input, output, session, app_state):
                 return
             try:
                 admin_client = get_supabase_admin_client()
-                auth_users = admin_client.auth.admin.list_users()
-                # Case-insensitive: Supabase Auth normalizes emails to lowercase,
-                # and rows created before the .lower() normalization above may
-                # still hold mixed case (see scripts/backfill_lowercase_user_emails.py) --
-                # compare lowered on both sides rather than assuming exact match.
-                match = next((u for u in auth_users if (u.email or "").lower() == (editing_user.email or "").lower()), None)
+                # Case-insensitive and every page of Auth users (Dec 16 2026:
+                # list_users() alone only returned the first ~50).
+                match = find_auth_user_by_email(admin_client, editing_user.email)
                 if match is None:
                     ui.notification_show(f"No Supabase Auth account found for {editing_user.email}.", type="error", duration=10)
                 else:

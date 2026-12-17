@@ -54,3 +54,23 @@ def get_supabase_admin_client() -> Client:
             "to use admin account-creation features."
         )
     return create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+
+def find_auth_user_by_email(admin_client: Client, email: str):
+    """Supabase Auth user with this email, or None.
+
+    Dec 16 2026: case-insensitive (Supabase Auth stores emails lowercase)
+    and walks every page of users -- list_users() alone returns only the
+    first page (~50), so accounts past it were reported as missing."""
+    target = (email or "").strip().lower()
+    if not target:
+        return None
+    per_page, page = 100, 1
+    while True:
+        users = admin_client.auth.admin.list_users(page=page, per_page=per_page)
+        for u in users:
+            if (u.email or "").lower() == target:
+                return u
+        if len(users) < per_page:
+            return None
+        page += 1

@@ -11,11 +11,11 @@ Run interactively:
 
 from getpass import getpass
 
-from supabase_client import get_supabase_admin_client
+from supabase_client import find_auth_user_by_email, get_supabase_admin_client
 
 
 def main():
-    email = input("Email of the account to update: ").strip()
+    email = input("Email of the account to update: ").strip().lower()
     new_password = getpass("New password (min 6 characters): ").strip()
     confirm = getpass("Confirm new password: ").strip()
 
@@ -25,9 +25,8 @@ def main():
 
     admin_client = get_supabase_admin_client()
 
-    # Find the auth user by email
-    users_page = admin_client.auth.admin.list_users()
-    match = next((u for u in users_page if u.email == email), None)
+    # Find the auth user by email (every page, case-insensitive)
+    match = find_auth_user_by_email(admin_client, email)
 
     if match is None:
         print(f"No Supabase Auth account found for {email}.")
