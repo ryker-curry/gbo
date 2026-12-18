@@ -22,6 +22,7 @@ from analytics import hitter_scouting, catcher_pop
 from visualizations.hitter_scouting_sheet import render as render_hitter_breakdown, render_psu as render_psu_hitters
 from visualizations.advance_report_sheet import render_sheet, render_card, render_self_scout, render_series_check
 
+import deep_link
 import ui_helpers
 
 STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst", "Video Coordinator")
@@ -57,6 +58,11 @@ def advance_scouting_ui():
 def advance_scouting_server(input, output, session, app_state):
     tick = reactive.Value(0)
     selected_report = reactive.Value(None)
+    # Dec 2026: the coach Dashboard's "Scouting report" button opens this
+    # page on the next opponent (Report view).
+    _dl = deep_link.Pending(app_state, "Advance Scouting", on_arrive=lambda p: [
+        ui.update_radio_buttons("adv_view", selected="report"),
+        ui.update_select("adv_team", selected=str(p["team_id"])) if "team_id" in p else None])
 
     def _role():
         return app_state.role_name() if app_state.is_authenticated() else None
@@ -118,7 +124,9 @@ def advance_scouting_server(input, output, session, app_state):
                     teams = db.query(OpponentTeam).order_by(OpponentTeam.team_name).all()
                     if not teams:
                         return ui_helpers.empty_state("Add opponent teams on the Opponent Teams page first.")
-                    team_sel = input.adv_team() if "adv_team" in input else str(teams[0].team_id)
+                    team_ids = [str(t.team_id) for t in teams]
+                    team_sel = (_dl.take("team_id", team_ids)
+                                or (input.adv_team() if "adv_team" in input else team_ids[0]))
                     reps = (db.query(AdvanceReport).filter(AdvanceReport.opponent_team_id == int(team_sel))
                             .order_by(AdvanceReport.updated_at.desc()).all())
                     rchoices = {str(r.report_id): r.title + ("" if r.published else " (draft)") for r in reps}

@@ -101,9 +101,24 @@ def applies(role_name):
     return bool(role_name) and role_name != "Administrator" and enabled() and not _demo_or_scout()
 
 
+# Dec 2026, Ryker: Head Coach and Coach get the new Coach Dashboard (next
+# game, team snapshot, who's hot / cold -- stats only) and land on it.
+# Other staff roles still don't see the Dashboard while this is on.
+COACH_ROLES = ("Head Coach", "Coach")
+COACH_HOME = ("Home", ["dashboard"])
+
+
 def allowed_pages(role_name):
-    return set(PLAYER_PAGES if role_name == "Player" else STAFF_PAGES)
+    if role_name == "Player":
+        return set(PLAYER_PAGES)
+    if role_name in COACH_ROLES:
+        return set(STAFF_PAGES) | {"dashboard"}
+    return set(STAFF_PAGES)
 
 
 def sidebar_groups(role_name):
-    return PLAYER_SIDEBAR if role_name == "Player" else STAFF_SIDEBAR
+    if role_name == "Player":
+        return PLAYER_SIDEBAR
+    if role_name in COACH_ROLES:
+        return [COACH_HOME] + STAFF_SIDEBAR
+    return STAFF_SIDEBAR

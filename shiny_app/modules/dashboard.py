@@ -89,6 +89,9 @@ from models import GamePitch, GameRunnerEvent
 from bucket_system import compute_bucket_system
 
 from assessment_period import period_label
+from analytics import coach_dashboard
+import coach_dashboard_display
+import deep_link
 import ui_helpers
 import team_overview
 import bucket_display
@@ -102,6 +105,8 @@ import bucket_display
 # series plus a midweek game -- enough of a sample to mean something
 # without going stale. Change this one constant to retune it.
 RECENT_GAMES_COUNT = 5
+COACH_ROLES = ("Head Coach", "Coach")
+SCOUTING_PAGE_TITLE = "Advance Scouting"
 
 
 @module.ui
@@ -127,6 +132,22 @@ def dashboard_server(input, output, session, app_state):
             return None
         role_name = app_state.role_name()
         specialty = app_state.coach_specialty()
+        # Dec 2026, Ryker: coaches get the new Coach Dashboard (next game,
+        # team snapshot, who's hot / cold) with a season picker instead of
+        # the old Current Season / Last 5 Games toggle.
+        if role_name in COACH_ROLES:
+            db = get_session()
+            try:
+                seasons = coach_dashboard.dashboard_seasons(db)
+            finally:
+                db.close()
+            if not seasons:
+                return None
+            return ui.div(
+                ui.input_select("dash_season", "Season", {str(sid): name for sid, name in seasons},
+                                selected=str(seasons[0][0]), width="220px"),
+                class_="mb-2",
+            )
         if role_name == "Coach" and specialty in ("Pitching", "Hitting"):
             return ui.div(
                 ui.input_radio_buttons(
@@ -139,6 +160,15 @@ def dashboard_server(input, output, session, app_state):
                 class_="mb-3",
             )
         return None
+
+    next_opponent_team_id = reactive.value(None)
+
+    @reactive.effect
+    @reactive.event(input.dash_scout)
+    def _open_scouting():
+        tid = next_opponent_team_id()
+        if tid is not None:
+            deep_link.go(app_state, session, SCOUTING_PAGE_TITLE, team_id=tid)
 
     @reactive.effect
     @reactive.event(input.open_player)
@@ -190,6 +220,12 @@ def dashboard_server(input, output, session, app_state):
                 return ui.div(*sections)
 
             week_ago = date.today() - timedelta(days=7)
+
+            if role_name in COACH_ROLES:
+                season_raw = input.dash_season() if "dash_season" in input else None
+                sections.extend(_coach_dashboard_sections(
+                    db, players, role_name, specialty, season_raw, next_opponent_team_id, session.ns))
+                return ui.div(*sections)
 
             # Oct 2026 (Part 2): "Today" box -- who can throw, last game,
             # charting to fix, goals off track -- see analytics/today.py.
@@ -264,6 +300,61 @@ def dashboard_server(input, output, session, app_state):
             return ui.div(*sections)
         finally:
             db.close()
+
+
+def _player_link_script(ns):
+    """Click hook for .gbo-hub-player names -> Player Profile."""
+    return ui.tags.script(f"""
+    (function(){{
+      var root = document.getElementById('{ns('body')}'); if (!root || root.__gboHub) return; root.__gboHub = true;
+      root.addEventListener('click', function(e){{
+        var a = e.target.closest ? e.target.closest('.gbo-hub-player') : null;
+        if (a) {{ e.preventDefault(); Shiny.setInputValue('{ns('open_player')}', parseInt(a.getAttribute('data-player-id')), {{priority:'event'}}); }}
+      }});
+    }})();""")
+
+
+def _coach_dashboard_sections(db, players, role_name, specialty, season_raw, next_opponent_team_id, ns):
+    """Dec 2026, Ryker: the Coach Dashboard -- Next game, Team snapshot,
+    Who's hot / cold, in a role-tuned order (coach_dashboard_display.py).
+    Replaces the Today box, the Hub and the old per-role sections for
+    Head Coach and Coach. Stats only: no testing, IDP or schedule."""
+    focus = coach_dashboard_display.focus_for(role_name, specialty)
+    seasons = coach_dashboard.dashboard_seasons(db)
+    season_names = dict(seasons)
+    season_id = int(season_raw) if season_raw else (seasons[0][0] if seasons else None)
+    out = []
+
+    try:
+        ng = coach_dashboard.next_game(db)
+    except Exception as exc:  # never let one card take the dashboard down
+        db.rollback()
+        ng = None
+        out.append(ui_helpers.empty_state(f"Next game unavailable: {exc}"))
+    next_opponent_team_id.set(ng.get("opponent_team_id") if ng else None)
+    out.append(coach_dashboard_display.next_game_card(ng, scouting_button_id="dash_scout"))
+
+    if season_id is None:
+        out.append(ui_helpers.empty_state("No finished games yet -- the team snapshot and hot / cold lists fill in after the first game."))
+        return out
+    season_name = season_names.get(season_id, "Season")
+
+    try:
+        snap = coach_dashboard.team_snapshot(db, season_id)
+        out.append(coach_dashboard_display.team_snapshot_card(snap, season_name, focus))
+    except Exception as exc:
+        db.rollback()
+        out.append(ui_helpers.empty_state(f"Team snapshot unavailable: {exc}"))
+
+    try:
+        hc = coach_dashboard.hot_cold(db, season_id, [p.player_id for p in players])
+        names = {p.player_id: f"{p.first_name} {p.last_name}" for p in players}
+        out.append(coach_dashboard_display.hot_cold_card(hc, names, season_name, focus))
+        out.append(_player_link_script(ns))
+    except Exception as exc:
+        db.rollback()
+        out.append(ui_helpers.empty_state(f"Hot / cold unavailable: {exc}"))
+    return out
 
 
 def _staff_header_ui(db, current_user_id, first_name, last_name, role_name):

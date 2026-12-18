@@ -49,6 +49,23 @@ GUIDE = [
                  "Coaches: charting at 95%+ and no box-score mismatches."],
     },
     {
+        "key": "coach_dashboard", "title": "Coach Dashboard", "who": "staff", "pages": ["Dashboard"],
+        "shows": "Where coaches land. Three cards: the next game (opponent, date, home/away, the games right after "
+                 "it, and the opponent's 2026 D2 season line), a team snapshot (record plus team pitching and hitting "
+                 "plus stats vs the D2 average, outside games only), and who's hot / cold (each player's last 5 "
+                 "games vs his own season: wOBA for hitters, FIP for pitchers). Pitching coaches see pitching first, "
+                 "hitting coaches see hitting first.",
+        "use": [
+            "Pick the season at the top. It starts on the season with the most recent finished game.",
+            "Click a name to open his Player Profile. \"Scouting report\" opens Advance Scouting on the next opponent.",
+            "Hot / cold needs a real sample: hitters 10+ PA in those games (30+ on the season) and a wOBA gap of "
+            ".040 or more; pitchers 3+ IP (9+ on the season) and a FIP gap of 0.75 or more. Nobody listed means "
+            "nobody is far enough off his normal.",
+        ],
+        "good": ["Plus stats above 100 (better than the D2 average).",
+                 "A hot list driven by the process numbers (K, BB, HR), not just a few hits falling in."],
+    },
+    {
         "key": "pitcher_profile", "title": "Pitcher Deep Dive", "who": "pitchers",
         "pages": ["Pitcher Deep Dive", "My Pitcher Deep Dive"],
         "shows": "Everything about a pitcher in one place, in five tabs: Summary, Arsenal, Command, Approach and "
