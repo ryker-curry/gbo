@@ -89,6 +89,8 @@ def build_records(rows, game_date, opponent=None):
                         "hold_time": _num(r.get("hold_time")), "time_to_release": _num(r.get("time_to_release")),
                         "flight_s": _num(r.get("flight")), "flight_source": r.get("flight_source") or None,
                         "time_to_plate": _num(r.get("time_to_plate"))})
+            if r.get("looks") not in (None, ""):      # Dec 18 2026: looks at the runner, when the run tagged them
+                rec["looks"] = _int(r.get("looks"))
         if rec["flag"]:
             rec["flag"] = rec["flag"][:80]
         recs.append(rec)
@@ -163,3 +165,33 @@ def import_file(db, path, game_date, opponent=None, dry_run=False):
     if not dry_run:
         report["added"], report["updated"] = save(db, recs)
     return report
+
+
+def import_looks(db, path, dry_run=False):
+    """Looks at the runner from a Game Video Timer export (Dec 18 2026).
+    Any CSV with a log_id (AWRE pitch id) and a looks column works; each value
+    is written onto that pitch's video_pitch_timing row. Rows whose pitch isn't
+    in GBO yet are skipped and counted. Returns {'updated', 'not_found', 'blank'}."""
+    rows = parse_rows(path)
+    want = {}
+    blank = 0
+    for r in rows:
+        log_id = _int((r.get("log_id") or "").split(".")[0])
+        looks = r.get("looks")
+        if log_id is None:
+            continue
+        if looks in (None, "", "—", "-"):
+            blank += 1
+            continue
+        want[log_id] = _int(looks)
+    found = {v.awre_log_id: v for v in db.query(VideoPitchTiming)
+             .filter(VideoPitchTiming.awre_log_id.in_(list(want))).all()} if want else {}
+    for log_id, n in want.items():
+        if log_id in found:
+            found[log_id].looks = n
+            found[log_id].updated_at = datetime.utcnow()
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return {"updated": len(found), "not_found": len(want) - len(found), "blank": blank}

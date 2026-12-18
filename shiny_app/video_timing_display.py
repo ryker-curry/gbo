@@ -31,6 +31,11 @@ def pitcher_section(s):
                             delta="est. ball flight" if s["plate_default_flight"] else None),
         ui_helpers.kpi_tile("Hold, runners on", _s(s["hold"], 1), "s",
                             delta=f"usually {hold_rng[0]:.1f}-{hold_rng[1]:.1f}" if hold_rng else None),
+        ui_helpers.kpi_tile("Slide step", "—" if s.get("slide_pct") is None else f"{s['slide_pct']}", "%",
+                            delta=(f"to plate: slide {_s(s['ttp_slide'])} · normal {_s(s['ttp_normal'])}"
+                                   if s.get("ttp_slide") is not None and s.get("ttp_normal") is not None
+                                   else (f"of {s['leg_labeled']} labeled" if s.get("leg_labeled") else
+                                         "needs 15 stretch pitches to label"))),
         ui_helpers.kpi_tile("Tempo, bases empty", _s(s["tempo_empty"], 1), "s",
                             delta=f"{s['tempo_empty_pairs']} pairs" if s["tempo_empty_pairs"] else None),
         ui_helpers.kpi_tile("Tempo, runners on", _s(s["tempo_on"], 1), "s",
@@ -58,6 +63,8 @@ def staff_table(rows):
             r[k] = _s(r[k])
         for k in ("Hold (median)", "Tempo empty", "Tempo on"):
             r[k] = _s(r[k], 1)
+        if "Slide step %" in r:
+            r["Slide step %"] = "—" if r["Slide step %"] is None else f"{r['Slide step %']}%"
     return ui_helpers.render_dict_table(shown, empty_message="No video timing in this range yet.")
 
 
@@ -72,6 +79,7 @@ def review_rows(rows):
             "Runners": r.bases or "",
             "Time to release": _s(float(r.time_to_release)) if r.time_to_release is not None else "—",
             "Hold": _s(float(r.hold_time), 1) if r.hold_time is not None else "—",
+            "Leg lift": {"normal": "Normal", "slide": "Slide step"}.get((r.leg_lift_label or "").lower(), "auto"),
             "Why flagged": r.flag or "",
             "AWRE pitch": str(r.awre_log_id),
         })

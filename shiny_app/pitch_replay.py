@@ -152,10 +152,91 @@ def _tracking(r, sp):
     return {"v": None, "rh": None, "rs": None, "ext": None, "ivb": None, "hb": None, "spin": None, "vaa": None, "src": None}
 
 
-def build_payload(db, pitches, pitcher):
+# Dec 18 2026, Ryker: the replay says what happened in baseball words --
+# "Groundout to SS", "Line drive single", "Whiff", "C Strike" -- instead
+# of the raw pitch outcome ("In Play"). GBO doesn't store which fielder made
+# the play, so the fielder is read off the charted spray location (x = feet
+# right of the CF line, y = feet out from home); with no spray location the
+# fielder is just left off ("Groundout").
+_HIT_WORD = {"1B": "single", "2B": "double", "3B": "triple"}
+_BBT_WORD = {"Ground Ball": "Ground ball", "Line Drive": "Line drive", "Fly Ball": "Fly ball", "Pop Up": "Pop up"}
+
+
+def fielder_from_spray(x, y, bbt=None):
+    """Best-guess fielder from where the ball went. None when not charted."""
+    import math
+    if x is None or y is None:
+        return None
+    x, y = float(x), float(y)
+    d = math.hypot(x, y)
+    if d < 1:
+        return None
+    ang = math.degrees(math.atan2(x, y))        # 0 = straight to CF, - = 3B/LF side, + = 1B/RF side
+    in_air = bbt in ("Fly Ball", "Line Drive", "Pop Up")
+    if in_air and d >= 150:                     # outfield
+        return "LF" if ang < -15 else ("RF" if ang > 15 else "CF")
+    if d < 35 and bbt == "Pop Up":
+        return "C"
+    if abs(ang) < 12 and d < 70:
+        return "P"
+    if ang < -28:
+        return "3B"
+    if ang < 0:
+        return "SS"
+    if ang <= 28:
+        return "2B"
+    return "1B"
+
+
+def result_text(p):
+    """One short line for what this pitch did."""
+    out = p.pitch_outcome
+    ab = p.ab_outcome if (getattr(p, "ends_plate_appearance", False) and p.ab_outcome) else None
+    if out == "Swing and Miss":
+        return "Whiff" + (" · K" if ab and ab.startswith("K") else "")
+    if out == "Called Strike":
+        return "C Strike" + (" · K" if ab and ab.startswith("K") else "")
+    if out == "Ball":
+        return "Ball" + (" · BB" if ab in ("BB", "IBB") else "")
+    if out == "Foul":
+        return "Foul"
+    if out == "HBP":
+        return "HBP"
+    if out != "In Play":
+        return out or "—"
+    bbt = p.batted_ball_type
+    f = fielder_from_spray(p.batted_ball_x, p.batted_ball_y, bbt)
+    to = f" to {f}" if f else ""
+    kind = _BBT_WORD.get(bbt)
+    if ab in _HIT_WORD:
+        return f"{kind} {_HIT_WORD[ab]}" if kind else _HIT_WORD[ab].capitalize()
+    if ab == "HR":
+        return "Home run"
+    if ab == "Groundout":
+        return "Groundout" + to
+    if ab == "Flyout":
+        return ("Popout" if bbt == "Pop Up" else "Flyout") + to
+    if ab == "Lineout":
+        return "Lineout" + to
+    if ab == "Double Play":
+        return ("Ground ball double play" if bbt == "Ground Ball" else "Double play") + (f" ({f})" if f else "")
+    if ab == "E":
+        return "Reached on error" + (f" ({f})" if f else "")
+    if ab == "FC":
+        return "Fielder's choice" + (f" ({f})" if f else "")
+    if ab == "Sac Fly":
+        return "Sac fly" + to
+    if ab == "Sac Bunt":
+        return "Sac bunt"
+    return f"{kind} in play" if kind else "In play"
+
+
+def build_payload(db, pitches, pitcher, timing=None):
     """The replay's data for a list of GamePitch rows (already filtered
     to one pitcher and sorted the way Prev/Next should walk them).
-    pitcher: the Player row (throws / height / name)."""
+    pitcher: the Player row (throws / height / name).
+    timing (Dec 18 2026, Running Game tab): optional {game_pitch_id: {"hold",
+    "ttr", "ttp", "looks"}} from video timing -- shown under the count."""
     pitches = [p for p in pitches if p is not None]
     ids = [p.game_pitch_id for p in pitches]
     rap = profile_queries.rapsodo_by_game_pitch_id(db, ids)
@@ -196,6 +277,8 @@ def build_payload(db, pitches, pitcher):
             "bn": names.get(p.game_pitch_id),
             "pt": label, "col": color_for_pitch_label(label),
             "out": p.pitch_outcome, "ab": p.ab_outcome if (p.ends_plate_appearance and p.ab_outcome) else None,
+            "rt": result_text(p),
+            "tm": (timing or {}).get(p.game_pitch_id),
             "ix": ix, "iz": iz, "cb": box, "ax": ax, "az": az, "miss": miss, "hit": hit, "mp": near,
             **trk,
             "bbx": _f(p.batted_ball_x, 1), "bby": _f(p.batted_ball_y, 1), "bbt": p.batted_ball_type,
@@ -313,7 +396,7 @@ def _hitter_tiles(row, prev_row, usual):
         ["Pitch", pt, velo, None],
         ["Location", _short_where(where).capitalize() if where != "Not located" else "Not located",
          ("In the zone" if row.get("inz") else "Out of the zone") if row.get("inz") is not None else "", None],
-        ["Decision", row.get("dec") or "—", row.get("out") or "",
+        ["Decision", row.get("dec") or "—", row.get("rt") or row.get("out") or "",
          "good" if row.get("decGood") else ("bad" if row.get("decGood") is False else None)],
     ]
     # his usual on this pitch type, for the side of the zone this pitch was on
@@ -334,7 +417,7 @@ def _hitter_tiles(row, prev_row, usual):
         tiles.append(["Previous pitch", "First pitch", "of the at-bat", None])
     else:
         ppt = _SHORT.get(prev_row["pt"], prev_row["pt"])
-        tiles.append(["Previous pitch", ppt, f'{_short_where(prev_row.get("where"))} — {prev_row.get("out") or "—"}', None])
+        tiles.append(["Previous pitch", ppt, f'{_short_where(prev_row.get("where"))} — {prev_row.get("rt") or prev_row.get("out") or "—"}', None])
     # contact: exit velo / launch angle when SmartPark tracked it, else what was charted
     if row.get("ev") is not None or row.get("la") is not None:
         main = " · ".join(x for x in [f'{row["ev"]:.1f} mph' if row.get("ev") is not None else None,
@@ -425,12 +508,14 @@ PITCH_REPLAY_CSS = r"""
 @media(max-width:860px){.gbo-rp-grid{grid-template-columns:minmax(0,1fr)}}
 .gbo-rp-card{background:#1d1b1a;border:1px solid #2e2a28;border-radius:10px;padding:8px;position:relative}
 .gbo-rp canvas{display:block;width:100%;height:auto}
-.gbo-rp-phase{position:absolute;left:16px;top:12px;font-weight:800;font-size:1.05rem;letter-spacing:.05em;text-transform:uppercase;text-shadow:0 1px 6px #000}
+/* Dec 18 2026, Ryker: pitch type + count big in the top-left, the result under them when the ball gets there */
+.gbo-rp-hud{position:absolute;left:16px;top:12px;text-shadow:0 1px 6px #000;pointer-events:none;max-width:70%}
+.gbo-rp-pt{font-weight:800;font-size:1.6rem;line-height:1.1}
+.gbo-rp-count{font-weight:700;font-size:1.15rem;color:#FFFDE5;margin-top:2px;font-variant-numeric:tabular-nums}
+.gbo-rp-res{font-weight:800;font-size:1.35rem;color:#FFFDE5;margin-top:6px;min-height:1.6rem}
+.gbo-rp-tm{font-weight:700;font-size:1rem;color:#e9c46a;margin-top:3px;font-variant-numeric:tabular-nums}
+.gbo-rp-tm:empty{display:none}
 .gbo-rp-view{position:absolute;right:14px;top:12px;font-size:.68rem;color:#a8a294;letter-spacing:.06em;text-transform:uppercase}
-.gbo-rp-tl{display:flex;gap:4px;margin:6px 2px 0;position:relative}.gbo-rp-tl div{flex:1;height:4px;border-radius:2px;background:#2e2a28}.gbo-rp-tl div.on{background:#e0525e}
-.gbo-rp-tl i.gbo-rp-rel{position:absolute;top:-4px;width:2px;height:12px;margin-left:-1px;background:#FFFDE5;border-radius:1px}
-.gbo-rp-tl b.gbo-rp-rell{position:absolute;top:-17px;transform:translateX(-50%);font-size:.55rem;font-weight:600;color:#FFFDE5;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap}
-.gbo-rp-tll{display:flex;gap:4px;margin:3px 2px 0}.gbo-rp-tll span{flex:1;font-size:.6rem;color:#a8a294;text-transform:uppercase;text-align:center}
 .gbo-rp-bar{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
 .gbo-rp button{background:#1d1b1a;color:#FFFDE5;border:1px solid #3a3532;border-radius:8px;padding:6px 10px;font-size:.8rem;cursor:pointer;min-height:36px}
 .gbo-rp button.on{background:#BF1E2D;border-color:#BF1E2D}
@@ -678,32 +763,11 @@ function Zone(cv){
   };
 }
 
-const PHASES=['Set','Leg lift','Stride','Foot strike','Release','Follow','Result'];
-// Hitter Game Breakdown (Dec 2026, Ryker): the timeline follows the HITTER, with
-// a tick at the pitcher's release so his timing reads against the pitch.
-// Illustrated tempo for now (matches the hitter keyframes in prep()); switch to his
-// real AWRE frames (load start, leg lift, foot down, swing start) once the hitter
-// timing model tags them. The 5th phase is what he did on that pitch.
-const H_PHASES=['Stance','Load','Leg lift','Foot down','Swing / Take','Result'];
-function hitDecisionLabel(o){
-  if(o&&/check/i.test(o)) return 'Check swing';
-  if(o==='Swing and Miss') return 'Swing';
-  if(o==='Foul'||o==='In Play') return 'Contact';
-  if(o==='HBP') return 'No swing';
-  return o?'Take':'Swing / Take';
-}
-// phase start times (s) for one pitch; the last entry is when the ball reaches the plate
-function hitPhaseTimes(p){const Ta=p._ta;return [0,1.25,1.36,1.62,Ta-.13,Ta];}
-function hitPhaseIdx(p,t){const T=hitPhaseTimes(p);let i=0;for(let k=0;k<T.length;k++) if(t>=T[k]-.02) i=k;return i;}
-// where release (REL_T) sits on the evenly split timeline, as a % of its width
-function hitReleasePct(p){const T=hitPhaseTimes(p),n=T.length;for(let k=0;k<n-1;k++) if(REL_T>=T[k]&&REL_T<T[k+1]) return (k+(REL_T-T[k])/(T[k+1]-T[k]))/n*100;return null;}
 function build(el,P,list,startIdx,onClose,onPick){
   el.innerHTML=`${onClose?'<button class="gbo-rp-close" type="button">Close</button>':''}
   <div class="gbo-rp-grid">
-   <div class="gbo-rp-card"><div class="gbo-rp-view">From behind the mound</div><div class="gbo-rp-phase">${HIT(P)?'Stance':'Set'}</div>
+   <div class="gbo-rp-card"><div class="gbo-rp-view">From behind the mound</div><div class="gbo-rp-hud"><div class="gbo-rp-pt"></div><div class="gbo-rp-count"></div><div class="gbo-rp-tm"></div><div class="gbo-rp-res"></div></div>
      <canvas width="1200" height="760"></canvas>
-     <div class="gbo-rp-tl">${(HIT(P)?H_PHASES:PHASES).map(()=>'<div></div>').join('')}${HIT(P)?'<i class="gbo-rp-rel"></i><b class="gbo-rp-rell">Release</b>':''}</div>
-     <div class="gbo-rp-tll">${(HIT(P)?H_PHASES:PHASES).map(x=>`<span>${x}</span>`).join('')}</div>
      <div class="gbo-rp-bar"><button type="button" class="on" data-a="play">Pause</button><button type="button" data-a="prev">Prev pitch</button><button type="button" data-a="next">Next pitch</button>
        <span class="gbo-rp-cnt"></span><div class="gbo-rp-sp">${[.25,.5,1].map(s=>`<button type="button" data-s="${s}" class="${s===.5?'on':''}">${s}x</button>`).join('')}</div></div>
      <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
@@ -718,9 +782,9 @@ function build(el,P,list,startIdx,onClose,onPick){
      <div class="gbo-rp-note">${HIT(P)?'In the zone = GBO strike zone (17 in wide, 1.5 to 3.5 ft). Chase = swung at a pitch outside it; in-zone take = took a pitch inside it.':"Hit the spot = in the called box or within 6 in (Zone Execution rule). The mitt marks the call; the catcher's actual setup isn't tracked."}</div>
    </div>
   </div>
-  <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated, and so is the timeline's tempo (Stance through Swing / Take), not his measured timing yet. The tick marks the pitcher's release.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
+  <div class="gbo-rp-note">${HIT(P)?"His usual = his rate on that pitch type, on that side of the zone, over every charted game (dash under 5). Velo and release from Rapsodo or SmartPark; exit velo and launch angle show once SmartPark tracks them. The hitter's swing and the delivery are illustrated.":"Release, velo, movement and spin from Rapsodo (SmartPark when Rapsodo didn't read it); ball path fit to those and the plate location. Delivery tempo, poses and the hitter's swing are illustrated."}</div>`;
   const cvs=el.querySelectorAll('canvas'), drawS=Scene(cvs[0]), drawZ=Zone(cvs[1]);
-  const $=s=>el.querySelector(s), phaseEl=$('.gbo-rp-phase'), tl=[...el.querySelectorAll('.gbo-rp-tl div')];
+  const $=s=>el.querySelector(s), resEl=$('.gbo-rp-res');
   const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idx=clamp(startIdx,0,list.length-1), playing=!reduce, speed=.5, t0=performance.now(), tPause=reduce?CYCLE-.2:0, view='pitcher';
   const curT=()=>playing?((performance.now()-t0)/1000*speed)%CYCLE:tPause;
@@ -732,14 +796,16 @@ function build(el,P,list,startIdx,onClose,onPick){
       ['IVB',num(p.ivb,1),'in'],['HB',num(p.hb,1),'in'],['Spin',p.spin==null?null:Math.round(p.spin).toLocaleString(),'rpm'],[p.vaa!=null?'VAA':'VAA (calc)',p.vaa!=null?num(p.vaa,1):(p.v!=null?num(p._fl.vaa,1):null),'°']];
     if(HIT(P)&&p.ht){$('.gbo-rp-stats').innerHTML=p.ht.map(([l,v,sub,tone])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${esc(l)}</div><div class="v" style="${tone==='good'?'color:#8fd18b':tone==='bad'?'color:#e0525e':''}">${esc(v)}</div><div class="gbo-rp-sub">${esc(sub||'')}</div></div>`).join('');}
     else $('.gbo-rp-stats').innerHTML=tiles.map(([l,v,u])=>`<div class="gbo-rp-stat"><div class="gbo-rp-lbl">${l}</div><div class="v">${v==null?'—':esc(v)+`<small>${u}</small>`}</div></div>`).join('');
-    if(HIT(P)){const lab=el.querySelectorAll('.gbo-rp-tll span');if(lab[4]) lab[4].textContent=hitDecisionLabel(p.out);
-      const rp=hitReleasePct(p),tick=$('.gbo-rp-rel'),tl2=$('.gbo-rp-rell');
-      [tick,tl2].forEach(x=>{if(x){x.style.display=rp==null?'none':'';if(rp!=null)x.style.left=rp+'%';}});}
+    const ptEl=$('.gbo-rp-pt'); ptEl.textContent=p.pt||''; ptEl.style.color=p.col||'#FFFDE5';
+    $('.gbo-rp-count').textContent=p.b!=null&&p.s!=null?`${p.b}-${p.s} count`:'';
+    const tm=p.tm||{}; $('.gbo-rp-tm').textContent=[tm.hold!=null?`Hold ${tm.hold.toFixed(1)} s`:null,
+      tm.ttp!=null?`To plate ${tm.ttp.toFixed(2)} s`:(tm.ttr!=null?`To release ${tm.ttr.toFixed(2)} s`:null),
+      tm.looks!=null?`${tm.looks} look${tm.looks===1?'':'s'}`:null, tm.leg||null].filter(Boolean).join(' · ');
     if(HIT(P)){$('[data-k=inz]').textContent=p.inz==null?'—':(p.inz?'Yes':'No');$('[data-k=dec]').textContent=p.dec||'—';}
     else{$('[data-k=miss]').innerHTML=p.miss==null?'—':(p.miss<.05?'In the box':`${p.miss}<small>in</small>`);
       $('[data-k=hit]').textContent=p.hit==null?'—':(p.hit?'Yes':'No');}
     const side=p.bh?`${p.bh}HH`:'hitter', who=HIT(P)?(p.pn?`${esc(p.pn)} (${PT(P,p).throws}HP)`:`${PT(P,p).throws}HP`):(p.bn?`${esc(p.bn)} (${side})`:side);
-    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>${HIT(P)?'Pitcher: ':'vs '}${who} · <b>${esc(p.out||'—')}</b>${p.ab?' ('+esc(p.ab)+')':''}${p.v==null?'<br>No pitch tracking on this pitch: generic flight for that pitch type.':(p.src==='SmartPark'?'<br>Tracking: SmartPark.':'')}`;
+    $('.gbo-rp-ctx').innerHTML=`<b>${esc(p.pt)}</b> · ${p.b!=null?p.b+'-'+p.s+' count':''}${p.inn!=null?' · Inn '+p.inn:''}${p.date?' · '+esc(new Date(p.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})):''}<br>${HIT(P)?'Pitcher: ':'vs '}${who} · <b>${esc(p.rt||p.out||'—')}</b>${p.v==null?'<br>No pitch tracking on this pitch: generic flight for that pitch type.':(p.src==='SmartPark'?'<br>Tracking: SmartPark.':'')}`;
   }
   el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!el.contains(b))return;
     if(b.classList.contains('gbo-rp-close')){onClose&&onClose();return;}
@@ -752,13 +818,8 @@ function build(el,P,list,startIdx,onClose,onPick){
   (function frame(){
     if(!el.isConnected) return;
     const p=list[idx], t=curT(); drawS(P,p,t); drawZ(P,p,t,view);
-    const atPlate=t>=REL_T+p._fl.T;
-    let pi;
-    if(HIT(P)){pi=atPlate?H_PHASES.length-1:Math.min(hitPhaseIdx(p,t),H_PHASES.length-2);
-      phaseEl.textContent=atPlate?(RESULT_TXT[p.out]||p.out||'At the plate'):(pi===4?hitDecisionLabel(p.out):H_PHASES[pi]);}
-    else{pi=atPlate?6:Math.max(0,KF.reduce((a,k,i)=>t>=k.t-.02?i:a,0));
-      phaseEl.textContent=atPlate?(RESULT_TXT[p.out]||p.out||'At the plate'):KF[pi].name;}
-    tl.forEach((d,i)=>d.classList.toggle('on',i<=pi));
+    const atPlate=t>=REL_T+p._fl.T, rt=atPlate?(p.rt||RESULT_TXT[p.out]||p.out||''):'';
+    if(resEl.textContent!==rt) resEl.textContent=rt;
     requestAnimationFrame(frame);
   })();
 }

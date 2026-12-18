@@ -55,7 +55,9 @@ def tempo(rows):
 
 def summarize(rows):
     """Summary for one pitcher's rows (already filtered to non-rejected)."""
+    from analytics import leg_lift
     st = [r for r in rows if r.runners_on and r.delivery == "Stretch"]
+    legs = leg_lift.split(rows, leg_lift.label_rows(rows))
     ttr = [_f(r.time_to_release) for r in st]
     ttp = [_f(r.time_to_plate) for r in st]
     hold = [_f(r.hold_time) for r in st]
@@ -79,6 +81,9 @@ def summarize(rows):
         "tempo_empty": t["empty"][0], "tempo_empty_pairs": t["empty"][1],
         "tempo_on": t["on"][0], "tempo_on_pairs": t["on"][1],
         "trend": trend,
+        "slide_pct": legs["slide_pct"], "slides": legs["slide"], "leg_labeled": legs["labeled"],
+        "ttp_slide": legs["ttp_slide"], "ttp_normal": legs["ttp_normal"],
+        "ttr_slide": legs["ttr_slide"], "ttr_normal": legs["ttr_normal"],
     }
 
 
@@ -122,6 +127,7 @@ def staff_table(db, date_from=None, date_to=None, team="ours"):
                     "Time to release": s["time_to_release"], "Fastest": s["fastest_to_release"],
                     "Time to plate": s["time_to_plate"], "Hold (median)": s["hold"],
                     "Hold range": f"{s['hold_range'][0]:.1f}-{s['hold_range'][1]:.1f}" if s["hold_range"] else None,
+                    "Slide step %": s["slide_pct"],
                     "Tempo empty": s["tempo_empty"], "Tempo on": s["tempo_on"]})
     out.sort(key=lambda r: (r["Time to plate"] is None, -(r["Time to plate"] or 0)))
     return out

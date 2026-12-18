@@ -729,7 +729,7 @@ GR_TAB_PARTS = {
     "tab_approach": {"count_situational", "results"},
     "tab_atbats": {"at_bats", "pitch_by_pitch"},
     "tab_shape": {"pitch_shape"},
-    "tab_running": {"run_replay"},
+    "tab_running": {"hold_mix", "run_replay"},
 }
 GR_RESEARCH = {"pitch_type_breakdown": "Pitch Type Breakdown (all stats)",
                "command_execution": "Command & Execution (full)",
@@ -814,6 +814,7 @@ def pitcher_game_report_ui():
         ui.output_ui("command_execution_section"),
         ui.output_ui("command_target_section"),
         ui.output_ui("gr_play_races"),
+        ui.output_ui("gr_hold_mix"),
         ui.output_ui("gr_run_replay"),
         ui_helpers.page_footer(),
     )
@@ -862,6 +863,138 @@ def pitcher_game_report_server(input, output, session, app_state):
     # Dec 2026, Ryker: Play Races. Sample plays until the video timing models
     # are locked; then this becomes the real plays from the picked game.
     play_race_panel.play_race_panel_server("gr_pr", get_plays=play_race.sample_plays)
+
+    @render.ui
+    def gr_hold_mix():
+        """Dec 18 2026, Ryker: is he mixing his timing and holding runners?
+        Hold range / spread vs staff, repeats, time to plate, looks, pickoffs,
+        SB / CS, a pitch-by-pitch hold chart and the replay of his runners-on
+        pitches with the timing shown (analytics/hold_mix.py)."""
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_ROLES:
+            return None
+        req("gr_tab" in input)
+        if not _shows("hold_mix"):
+            return None
+        req("game_select" in input)
+        req("pitcher_select" in input)
+        from collections import defaultdict
+        from analytics import hold_mix
+        from analytics.video_timing import base_query
+        from models import VideoPitchTiming, CatcherThrowTiming, GameRunnerEvent
+        from run_scorers import sb_cs_allowed_for
+        title = ui.h5("Holding Runners", class_="gbo-section-title", style="margin-top:12px;")
+        db = get_session()
+        try:
+            pid, gid = int(input.pitcher_select()), int(input.game_select())
+            if app_state.role_name() == "Player":
+                me = _my_pitcher(db)
+                if me is None or me.player_id != pid:
+                    return None
+            pitcher = db.query(Player).filter(Player.player_id == pid).first()
+            rows = base_query(db).filter(VideoPitchTiming.player_id == pid, VideoPitchTiming.game_id == gid).all()
+            if not any(r.runners_on for r in rows):
+                return ui.div(title, ui.p(
+                    "No video timing with runners on for him this game yet. Once the game's AWRE video is timed, this "
+                    "shows his hold times, how well he mixed them, time to plate, looks, pickoffs and steals.",
+                    class_="text-muted small"))
+            staff = defaultdict(list)
+            for r in base_query(db).filter(VideoPitchTiming.is_our_pitcher.is_(True),
+                                           VideoPitchTiming.runners_on.is_(True)).all():
+                if r.player_id and r.game_id:
+                    staff[(r.player_id, r.game_id)].append(r)
+            pickoffs = db.query(CatcherThrowTiming).filter(
+                CatcherThrowTiming.active.is_(True), CatcherThrowTiming.review_status != "rejected",
+                CatcherThrowTiming.thrower == "pitcher", CatcherThrowTiming.game_id == gid,
+                CatcherThrowTiming.pitcher_player_id == pid).all()
+            his = get_pitching_pitches(db, pid, game_id=gid)
+            sb, cs = sb_cs_allowed_for(db, his)
+            seqs = {p.pitch_sequence for p in his}
+            picked = sum(1 for e in db.query(GameRunnerEvent).filter(GameRunnerEvent.game_id == gid,
+                                                                      GameRunnerEvent.event_type == "Picked Off").all()
+                         if e.pitch_sequence_after in seqs)
+            history = base_query(db).filter(VideoPitchTiming.player_id == pid).all()   # his normal leg lift
+            rep = hold_mix.report(rows, staff, pickoffs, sb, cs, picked, outing_key=(pid, gid), history=history)
+            # replay: his runners-on pitches, timing under the count
+            timing = {b["game_pitch_id"]: {"hold": b["hold"], "ttr": b["ttr"], "ttp": b["ttp"], "looks": b["looks"],
+                                           "leg": {"slide": "Slide step", "normal": "Normal"}.get(b["leg"])}
+                      for b in rep["by_pitch"] if b["game_pitch_id"]}
+            on_pitches = sorted((p for p in his if p.game_pitch_id in timing), key=lambda p: p.pitch_sequence)
+            try:
+                replay_block = (pitch_replay.replay_ui(pitch_replay.build_payload(db, on_pitches, pitcher, timing=timing),
+                                                       caption="His pitches with runners on. Prev / Next walk them in order.")
+                                if on_pitches else ui.p("These timed pitches aren't matched to charted pitches yet, so the "
+                                                        "replay can't show them.", class_="text-muted small"))
+            except Exception:  # noqa: BLE001
+                import sys as _sys, error_log as _el
+                _el.record(*_sys.exc_info(), output_name="pitch_replay (running game)")
+                replay_block = None
+        finally:
+            db.close()
+
+        f1 = lambda v, u=" s": "—" if v is None else f"{v:.1f}{u}"
+        f2 = lambda v: "—" if v is None else f"{v:.2f} s"
+        spread_delta = None
+        if rep["spread_pct"] is not None:
+            spread_delta = f"more mixed than {rep['spread_pct']}% of staff outings"
+        elif rep["pitches"] >= hold_mix.MIN_SPREAD_PITCHES:
+            spread_delta = f"staff comparison needs {hold_mix.MIN_STAFF_OUTINGS}+ timed outings ({rep['staff_outings']} so far)"
+        cards = [
+            {"label": "Hold range", "value": (f"{rep['hold_min']:.1f}-{rep['hold_max']:.1f} s" if rep["hold_min"] is not None else "—"),
+             "sub": f"median {f1(rep['hold_median'])} · {rep['pitches']} timed"},
+            {"label": "Hold spread", "value": f1(rep["spread"]), "sub": spread_delta},
+            {"label": "Same hold back-to-back", "value": "—" if rep["repeat_pct"] is None else f"{rep['repeat_pct']}%",
+             "sub": None if rep["longest_same"] is None else f"longest run: {rep['longest_same']} in a row"},
+            {"label": "Time to plate", "value": f2(rep["ttp_median"]),
+             "sub": None if rep["ttp_fastest"] is None else f"fastest {f2(rep['ttp_fastest'])}"},
+            {"label": "Slide step", "value": "—" if rep["slide_pct"] is None else f"{rep['slide_pct']}%",
+             "sub": (f"to plate: slide {f2(rep['ttp_slide'])} · normal {f2(rep['ttp_normal'])}"
+                     if rep["ttp_slide"] is not None and rep["ttp_normal"] is not None
+                     else (f"{rep['slides']} of {rep['leg_labeled']} labeled pitches" if rep["leg_labeled"]
+                           else "needs 15 stretch pitches from him to label"))},
+            {"label": "Looks per pitch", "value": "—" if rep["looks_per_pitch"] is None else f"{rep['looks_per_pitch']:.1f}",
+             "sub": "not tagged yet" if not rep["looks_tagged"] else f"{rep['looks_tagged']} pitches tagged"},
+            {"label": "Pickoff throws", "value": str(rep["pickoff_throws"]),
+             "sub": f"{rep['pickoff_outs']} out · {picked} picked off (charted)"},
+            {"label": "SB / CS allowed", "value": f"{sb} / {cs}"},
+        ]
+        # pitch-by-pitch hold chart: bars in game order, a near-repeat of the previous hold in gold
+        bp = rep["by_pitch"]
+        colors, prev = [], None
+        for b in bp:
+            same = prev is not None and abs(b["hold"] - prev) <= hold_mix.REPEAT_TOL_S
+            colors.append(GOLD if same else CRIMSON)
+            prev = b["hold"]
+        fig = go.Figure(go.Bar(
+            x=[b["n"] for b in bp], y=[b["hold"] for b in bp], marker_color=colors,
+            text=[f"{b['hold']:.1f}" for b in bp], textposition="outside",
+            hovertext=[f"Inn {b['inning'] or '?'} · {b['count']} · {b['bases']}"
+                       + (" · slide step" if b["leg"] == "slide" else "") for b in bp], hoverinfo="text+y",
+            marker_pattern_shape=["/" if b["leg"] == "slide" else "" for b in bp]))
+        if rep["hold_median"] is not None:
+            fig.add_hline(y=rep["hold_median"], line_dash="dot", line_color=MUTED_GRAY)
+            fig.add_annotation(x=1, xref="paper", xanchor="left", y=rep["hold_median"], text=f"median<br>{rep['hold_median']:.1f} s",
+                               showarrow=False, font=dict(size=11, color=MUTED_GRAY))
+        fig.update_xaxes(title_text="Pitch with runners on (game order)", dtick=1)
+        fig.update_yaxes(title_text="Hold (s)", rangemode="tozero")
+        fig = apply_gbo_theme(fig, title="Hold time, pitch by pitch", height=300)
+        fig.update_layout(margin=dict(r=70))
+        table = [{"#": b["n"], "Inning": b["inning"] or "", "Count": b["count"], "Runners": b["bases"],
+                  "Leg lift": {"slide": "Slide step", "normal": "Normal"}.get(b["leg"], "—"),
+                  "Hold": f1(b["hold"]), "To release": f2(b["ttr"]), "To plate": f2(b["ttp"]),
+                  "Looks": "" if b["looks"] is None else b["looks"]} for b in bp]
+        return ui.div(
+            title,
+            ui.p(hold_mix.read(rep), style="font-weight:600;margin-bottom:6px;"),
+            ui_helpers.render_kpi_cards(cards),
+            ui.div(chart_helpers.fig_to_img(fig, width=900, height=300), style="margin-top:10px;"),
+            ui.p("Striped bar = slide step (quicker and lower than his normal move; hand labels from Video Timing "
+                 "Review win). Gold bar = within 0.3 s of the hold before it. Hold time from video is good to about 0.2 s a pitch, so "
+                 "read repeats as a rhythm he fell into, not exact. Spread = how far his holds wander from his own "
+                 "median (bigger = harder to time).", class_="text-muted small"),
+            ui.tags.details(ui.tags.summary("Every runners-on pitch"), ui_helpers.render_dict_table(table)),
+            ui.h6("Replay", style="margin-top:14px;"),
+            replay_block,
+        )
 
     @render.ui
     def gr_run_replay():

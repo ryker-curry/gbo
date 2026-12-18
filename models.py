@@ -2958,6 +2958,8 @@ class VideoPitchTiming(Base):
     camera = Column(String(20), nullable=True)
     camera_offset = Column(Numeric(5, 3), nullable=True)
     leg_lift = Column(Numeric(5, 2), nullable=True)
+    looks = Column(Integer, nullable=True)  # looks at the runner before this pitch (Game Video Timer tag, Dec 18 2026)
+    leg_lift_label = Column(String(12), nullable=True)  # hand label 'normal' / 'slide' (Video Timing Review); wins over analytics/leg_lift.py
     flag = Column(String(80), nullable=True)
     review_status = Column(String(12), nullable=False, default="auto")
     reviewed_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)

@@ -190,3 +190,146 @@ def test_framing_keeps_umpire_adjustment_when_some_umpires_missing():
     assert model["umpire_levels"] == ["7", "8", "__unknown__"]
     board = cf.framing_leaderboard(df)
     assert len(board) > 0
+
+
+# ---------------------------------------------------------------- replay result wording (Dec 18 2026)
+def _pitch(out, ab=None, bbt=None, x=None, y=None):
+    return NS(pitch_outcome=out, ab_outcome=ab, ends_plate_appearance=ab is not None,
+              batted_ball_type=bbt, batted_ball_x=x, batted_ball_y=y)
+
+
+@pytest.mark.parametrize("pitch,expected", [
+    (_pitch("Swing and Miss"), "Whiff"),
+    (_pitch("Swing and Miss", "K"), "Whiff · K"),
+    (_pitch("Called Strike"), "C Strike"),
+    (_pitch("Called Strike", "K (Looking)"), "C Strike · K"),
+    (_pitch("Ball", "BB"), "Ball · BB"),
+    (_pitch("In Play", "Groundout", "Ground Ball", -40, 110), "Groundout to SS"),
+    (_pitch("In Play", "Groundout", "Ground Ball", 75, 75), "Groundout to 1B"),
+    (_pitch("In Play", "1B", "Line Drive", -60, 200), "Line drive single"),
+    (_pitch("In Play", "Flyout", "Fly Ball", 0, 330), "Flyout to CF"),
+    (_pitch("In Play", "Flyout", "Pop Up", 30, 120), "Popout to 2B"),
+    (_pitch("In Play", "HR", "Fly Ball", 0, 400), "Home run"),
+    (_pitch("In Play", "Groundout", "Ground Ball"), "Groundout"),      # no spray location: no fielder
+])
+def test_replay_result_wording(pitch, expected):
+    import pitch_replay as pr
+    assert pr.result_text(pitch) == expected
+
+
+def test_replay_payload_carries_result(db):
+    import pitch_replay as pr
+    from game_stats import get_pitching_pitches
+    from models import Player
+    p = db.get(Player, 1)
+    rows = pr.build_payload(db, get_pitching_pitches(db, 1), p)["pitches"]
+    assert rows and all(r["rt"] for r in rows)
+    assert not any(r["rt"] == "In Play" for r in rows)
+
+
+# ---------------------------------------------------------------- holding runners (Dec 18 2026)
+def _vpt(holds, looks=None, epoch0=1000.0):
+    return [NS(runners_on=True, hold_time=h, time_to_release=1.1, time_to_plate=1.35 + i * 0.01,
+               looks=(looks[i] if looks else None), release_epoch=epoch0 + 20 * i, inning_number=1,
+               balls_before=0, strikes_before=0, bases="1B", game_pitch_id=100 + i, awre_log_id=i)
+            for i, h in enumerate(holds)]
+
+
+def test_hold_mix_repeats_and_spread():
+    from analytics import hold_mix as hm
+    same = hm.report(_vpt([1.5, 1.55, 1.6, 1.5, 1.52, 1.58]))
+    assert same["repeat_pct"] == 100 and same["longest_same"] == 6
+    mixed = hm.report(_vpt([0.8, 2.6, 1.2, 3.1, 1.0, 2.2]))
+    assert mixed["repeat_pct"] == 0 and mixed["longest_same"] == 1
+    assert mixed["spread"] > same["spread"]
+    assert (mixed["hold_min"], mixed["hold_max"]) == (0.8, 3.1)
+
+
+def test_hold_mix_vs_staff_and_counts():
+    from analytics import hold_mix as hm
+    staff = {(k, 1): _vpt([1.5, 1.6, 1.55, 1.5, 1.6]) for k in range(2, 8)}     # six steady outings
+    rep = hm.report(_vpt([0.8, 2.6, 1.2, 3.1, 1.0, 2.2], looks=[1, 2, 0, 3, None, 1]), staff,
+                    pickoffs=[NS(result="out"), NS(result="safe")], sb=1, cs=0, picked_off=1, outing_key=(1, 1))
+    assert rep["spread_pct"] == 100 and rep["staff_outings"] == 6
+    assert rep["looks_per_pitch"] == 1.4 and rep["looks_tagged"] == 5
+    assert (rep["pickoff_throws"], rep["pickoff_outs"]) == (2, 1)
+    assert "more mixed than 100%" in hm.read(rep)
+
+
+def test_hold_mix_too_few_and_empty():
+    from analytics import hold_mix as hm
+    assert hm.report([])["pitches"] == 0
+    assert "No timed holds" in hm.read(hm.report([]))
+    few = hm.report(_vpt([1.0, 2.0]))
+    assert few["spread_pct"] is None and "too few" in hm.read(few)
+    # bases-empty pitches and pitches with no hold are left out
+    rows = _vpt([1.0, 2.0, 3.0])
+    rows[0].runners_on = False
+    rows[1].hold_time = None
+    assert hm.report(rows)["pitches"] == 1
+
+
+def test_replay_shows_timing(db):
+    import pitch_replay as pr
+    from game_stats import get_pitching_pitches
+    from models import Player
+    ps = get_pitching_pitches(db, 1)[:3]
+    payload = pr.build_payload(db, ps, db.get(Player, 1), timing={ps[0].game_pitch_id: {"hold": 1.8, "ttp": 1.33}})
+    assert payload["pitches"][0]["tm"] == {"hold": 1.8, "ttp": 1.33}
+    assert payload["pitches"][1]["tm"] is None
+
+
+def test_import_looks(db, tmp_path):
+    from models import VideoPitchTiming
+    from services.video_timing_import import import_looks
+    db.add(VideoPitchTiming(awre_game_id=1, awre_log_id=555001, is_our_pitcher=True, runners_on=True,
+                            review_status="auto", active=True))
+    db.commit()
+    f = tmp_path / "looks.csv"
+    f.write_text("log_id,looks\n555001,2\n999999,1\n555002,\n")
+    res = import_looks(db, str(f))
+    assert res == {"updated": 1, "not_found": 1, "blank": 1}
+    assert db.query(VideoPitchTiming).filter_by(awre_log_id=555001).one().looks == 2
+
+
+# ---------------------------------------------------------------- normal vs slide step (Dec 18 2026)
+def _st(ttr, lift=None, label=None, pid=1):
+    return NS(runners_on=True, delivery="Stretch", time_to_release=ttr, leg_lift=lift, leg_lift_label=label,
+              player_id=pid, awre_pitcher_id=None, pitcher_name=None, time_to_plate=(ttr + 0.4 if ttr else None))
+
+
+def _season(n_normal=16, n_slide=6):
+    return [_st(1.25 + 0.01 * (i % 5), 0.9) for i in range(n_normal)] + [_st(1.0, 0.4) for _ in range(n_slide)]
+
+
+def test_slide_step_needs_quicker_and_lower():
+    from analytics import leg_lift as ll
+    norm = ll.normal_for(_season())
+    assert norm["ttr"] > 1.2 and norm["lift"] == pytest.approx(0.9)
+    assert ll.auto_label(_st(1.0, 0.4), norm) == "slide"        # quicker and lower
+    assert ll.auto_label(_st(1.0, 0.95), norm) == "normal"      # quicker but same lift
+    assert ll.auto_label(_st(1.22, 0.4), norm) == "normal"      # lower but not quicker
+    assert ll.auto_label(_st(0.95), dict(norm, lift=None)) == "slide"   # no lift reading: 0.25 s quicker alone
+    assert ll.auto_label(_st(1.10), dict(norm, lift=None)) == "normal"
+
+
+def test_slide_step_hand_label_wins_and_minimum():
+    from analytics import leg_lift as ll
+    norm = ll.normal_for(_season())
+    assert ll.label(_st(1.0, 0.4, label="normal"), norm) == "normal"
+    assert ll.label(_st(1.3, 0.9, label="slide"), norm) == "slide"
+    assert ll.normal_for(_season(8, 2)) is None                 # 10 stretch pitches: too few
+    assert ll.label(_st(1.0, 0.4), None) is None
+    assert ll.label(_st(1.0, 0.4, label="slide"), None) == "slide"  # a hand label still counts
+
+
+def test_slide_step_split_and_normal_resists_many_slides():
+    from analytics import leg_lift as ll
+    rows = _season(10, 8)                                     # slides nearly half his pitches
+    labels = ll.label_rows(rows)
+    sp = ll.split(rows, labels)
+    assert sp["slide"] == 8 and sp["slide_pct"] == 44
+    assert sp["ttp_slide"] < sp["ttp_normal"]
+    # bases empty / windup pitches are never labeled
+    assert ll.auto_label(NS(runners_on=False, delivery="Windup", time_to_release=1.0, leg_lift=0.4),
+                         ll.normal_for(rows)) is None
