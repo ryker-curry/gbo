@@ -3035,9 +3035,10 @@ def pitcher_game_report_server(input, output, session, app_state):
             summary_block = ui.div(
                 ui.p("Summary", style="font-weight:700;"),
                 ui_helpers.render_kpi_cards([
+                    {"label": "Pitch Type", "value": label},
                     {"label": "Velocity", "value": f"{float(rap.velocity):.1f} mph" if (rap is not None and rap.velocity is not None) else "—"},
                     {"label": "Count", "value": count_str or "—"},
-                    {"label": "Result", "value": p.pitch_outcome or "—"},
+                    {"label": "Result", "value": pitch_replay.result_text(p)},
                     {"label": "Miss Distance", "value": f'{miss_distance:.1f}"' if miss_distance is not None else "—"},
                     {"label": "Miss Direction", "value": miss_direction or "—"},
                 ]),
