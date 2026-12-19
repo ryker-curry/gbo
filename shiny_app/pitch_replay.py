@@ -285,6 +285,8 @@ def build_payload(db, pitches, pitcher, timing=None):
             "cq": p.contact_quality,
             # batted ball from SmartPark (spring 2027): ready now, empty until it's tracked
             "ev": _f(getattr(sp, "exit_speed", None), 1) if sp is not None else None,
+            # Dec 19 2026: SmartPark spray angle (deg, + = right field) -- puts fouls on the right side
+            "dir": _f(getattr(sp, "direction", None), 1) if sp is not None else None,
             "la": _f(getattr(sp, "launch_angle", None), 0) if sp is not None else None,
             "dist": _f(getattr(sp, "distance", None), 0) if sp is not None else None,
             "bat": _f(getattr(sp, "bat_speed", None), 1) if sp is not None else None,
@@ -646,7 +648,12 @@ function ballAt(P,p,t){
     const bt=p.bbt||'', vz=/Ground/.test(bt)?-4:/Pop/.test(bt)?60:/Fly/.test(bt)?38:/Line/.test(bt)?14:6+r()*20, sp=/Ground/.test(bt)?95:/Pop/.test(bt)?30:105;
     return g(ux*sp,uy*sp,vz);
   }
-  if(o==='Foul'){const a=r(),b=r();return g((a<.5?-1:1)*(15+b*35),55,40+a*18);}
+  if(o==='Foul'){
+    // Dec 19 2026: SmartPark's spray angle (+ = right field) and launch angle when tracked; scene x>0 = 3B side,
+    // scene -y = toward the field. Without them (hand-charted fouls) the side is a guess.
+    if(p.dir!=null){const ang=p.dir*Math.PI/180,sp=(p.ev||70)*1.467*.6,la=(p.la!=null?p.la:25)*Math.PI/180;
+      return g(-Math.sin(ang)*sp*Math.cos(la),-Math.cos(ang)*sp*Math.cos(la),Math.max(8,sp*Math.sin(la)));}
+    const a=r(),b=r();return g((a<.5?-1:1)*(15+b*35),55,40+a*18);}
   if(o==='HBP') return g(side*6,-8,5);
   const mw=mittAt(p,t), u=Math.min(1,d/.05); return {x:lerp(e.x,mw[0],u),y:lerp(e.y,mw[1],u),z:lerp(e.z,mw[2],u),caught:u>=1};
 }
@@ -772,7 +779,7 @@ function build(el,P,list,startIdx,onClose,onPick){
        <span class="gbo-rp-cnt"></span><div class="gbo-rp-sp">${[.25,.5,1].map(s=>`<button type="button" data-s="${s}" class="${s===.5?'on':''}">${s}x</button>`).join('')}</div></div>
      <div class="gbo-rp-stats${HIT(P)?' h6':''}"></div>
    </div>
-   <div class="gbo-rp-card"><div class="gbo-rp-head"><span class="gbo-rp-lbl">Zone</span><span><button type="button" data-v="pitcher" class="on">Pitcher view</button> <button type="button" data-v="catcher">Catcher view</button></span></div>
+   <div class="gbo-rp-card"><div class="gbo-rp-head"><span class="gbo-rp-lbl">Zone</span><span><button type="button" data-v="pitcher" class="${HIT(P)?'':'on'}">Pitcher view</button> <button type="button" data-v="catcher" class="${HIT(P)?'on':''}">Catcher view</button></span></div>
      <canvas width="600" height="560"></canvas>
      ${HIT(P)?`<div class="gbo-rp-leg"><span><i style="background:#FFFDE5;box-shadow:0 0 0 2px #BF1E2D inset"></i>Where it crossed</span></div>
      <div class="gbo-rp-miss"><div class="gbo-rp-stat"><div class="gbo-rp-lbl">In the zone?</div><div class="v" data-k="inz">-</div></div><div class="gbo-rp-stat"><div class="gbo-rp-lbl">Decision</div><div class="v" data-k="dec">-</div></div></div>`
@@ -786,7 +793,7 @@ function build(el,P,list,startIdx,onClose,onPick){
   const cvs=el.querySelectorAll('canvas'), drawS=Scene(cvs[0]), drawZ=Zone(cvs[1]);
   const $=s=>el.querySelector(s), resEl=$('.gbo-rp-res');
   const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let idx=clamp(startIdx,0,list.length-1), playing=!reduce, speed=.5, t0=performance.now(), tPause=reduce?CYCLE-.2:0, view='pitcher';
+  let idx=clamp(startIdx,0,list.length-1), playing=!reduce, speed=.5, t0=performance.now(), tPause=reduce?CYCLE-.2:0, view=HIT(P)?'catcher':'pitcher';   // Dec 19 2026, Ryker: hitters see the zone from behind the plate
   const curT=()=>playing?((performance.now()-t0)/1000*speed)%CYCLE:tPause;
   function show(i,user){
     idx=(i+list.length)%list.length; if(user&&onPick) onPick(list[idx].id); const p=list[idx]; prep(P,p); t0=performance.now(); if(!playing) tPause=reduce?CYCLE-.2:0;

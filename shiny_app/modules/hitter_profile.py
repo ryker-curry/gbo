@@ -1355,7 +1355,7 @@ def hitter_profile_server(input, output, session, app_state):
                  "delta_positive": (sd["chase_pct"] or 0) < 25},
                 {"label": "Took a hittable strike", "value": _fmtp(sd["heart_take_pct"]),
                  "delta": f"{c['Taken strike']} taken", "delta_positive": (sd["heart_take_pct"] or 0) < 20},
-                {"label": "Borderline pitches", "value": str(c["Borderline"]), "delta": "edge swings before 2 strikes -- not graded"},
+                {"label": "Borderline pitches swung at", "value": str(c["Borderline"]), "delta": "edge swings before 2 strikes -- not graded"},
             ])
         finally:
             db.close()

@@ -180,7 +180,11 @@ def area_svg(key, items, w=120, h=130):
 def _tile(t):
     col = {"good": GOOD, "poor": POOR}.get(t["mark"], "var(--gbo-text,#F3F2EE)")
     signed = t["kind"] == "pts"
-    team = (f'TEAM · game {_fmt(t["kind"], t["game"], signed)} · season {_fmt(t["kind"], t["season"], signed)}')
+    usual = t.get("usual")
+    his = (f'<div style="font-size:.72rem;font-weight:800;color:var(--gbo-text,#F3F2EE);margin-top:4px">'
+           f'YOUR USUAL {_fmt(t["kind"], usual, signed)}</div>' if usual is not None else
+           f'<div style="font-size:.66rem;font-weight:700;color:{MUTED};margin-top:4px">YOUR USUAL — not enough yet</div>')
+    team = f'team {_fmt(t["kind"], t["season"], signed)}' 
     return (f'<div style="flex:1 1 150px;border:1px solid var(--gbo-border,#272729);border-radius:8px;overflow:hidden;'
             f'background:var(--gbo-bg-raised,#1D1D20);text-align:center">'
             f'<div style="background:{GOLD};color:#151A21;font-size:.66rem;font-weight:800;letter-spacing:.06em;'
@@ -188,7 +192,7 @@ def _tile(t):
             f'<div style="font-size:1.7rem;font-weight:800;color:{col};line-height:1.25;margin-top:6px">'
             f'{_fmt(t["kind"], t["you"])}</div>'
             f'<div style="font-size:.68rem;color:{MUTED}">{_e(t["sub"])}</div>'
-            f'<div style="font-size:.64rem;font-weight:700;color:{MUTED};margin:4px 0 7px">{team}</div></div>')
+            f'{his}<div style="font-size:.64rem;font-weight:700;color:{MUTED};margin:2px 0 7px">{team}</div></div>')
 
 
 def _bar(pct, team_game, team_season, color):
@@ -221,7 +225,8 @@ def _area_panel(a, items):
             f'<div style="flex:1;min-width:0"><div {lab}>SWUNG AT</div>'
             f'<div style="font-size:1.35rem;font-weight:800">{a["swings"]} of {a["n"]}</div>'
             f'{_bar(pct, a["team_game"], a["team_season"], c)}'
-            f'<div style="font-size:.66rem;color:{MUTED}">{_fmt("pct", pct)} · team game {tg} · season {ts}</div>'
+            f'<div style="font-size:.66rem;color:{MUTED}">{_fmt("pct", pct)}'
+            f'{" · your usual " + _fmt("pct", a.get("usual")) if a.get("usual") is not None else ""} · team {ts}</div>'
             f'<div {lab} class="mt-2">DECISION PTS</div>'
             f'<div style="font-size:1.25rem;font-weight:800;color:{pts_c}">{_fmt("pts", pts)}</div>'
             f'<div style="font-size:.66rem;color:{MUTED}">{_fmt("pct", a["share"])} of your swings</div>'
@@ -267,6 +272,7 @@ def card_html(card, hand=None):
         f'<div style="font-size:.7rem;color:{MUTED};margin-top:6px">Catcher\'s view. Heart = middle of the zone, Edges = '
         f'the shadow band around the zone\'s edge, Chase = everything out of the zone. Decision points come from GBO\'s decision '
         f'values (10 points = 1 run): what he did vs the other choice in that spot and count, from our own charted '
-        f'games. Bar = his swing rate; solid tick = team season, dotted tick = team this game. Team = active position '
-        f'players, every pitch pooled.</div>'
+        f'games. Tile color = better (green) or worse (red) than your usual -- your other games this season -- or than '
+        f'the team until you have enough other games. Bar = his swing rate; solid tick = team season, dotted tick = '
+        f'team this game. Team = active position players, every pitch pooled.</div>'
         '</div>')

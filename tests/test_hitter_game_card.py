@@ -78,3 +78,16 @@ def test_card_html_renders():
     # no swings / empty team still renders
     card2 = hgc.build([_p(1, 0.0, 2.5, "Ball")], [], [], table, pa_count=1)
     assert "No swings" in viz.card_html(card2)
+
+
+def test_own_normal_tiles():
+    """Dec 19 2026, Ryker: compare the game to his own usual (his other games)."""
+    from visualizations import hitter_game_card as v
+    team = _team()
+    table = dv.build_table(team)
+    card = hgc.build(_game(), [p for p in team if p.game_id == 9], team, table, pa_count=2, usual=team * 5)
+    assert any(t["usual"] is not None and t["vs"] == "usual" for t in card["tiles"])
+    assert "YOUR USUAL" in v.card_html(card)
+    thin = hgc.build(_game(), [], team, table, pa_count=2, usual=team[:3])
+    assert all(t["usual"] is None and t["vs"] in ("team", None) for t in thin["tiles"])
+    assert "not enough yet" in v.card_html(thin)

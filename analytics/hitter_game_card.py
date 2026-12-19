@@ -4,7 +4,10 @@ hitter game reports" -- Josh Rodrigues' post-game hitting report).
 
 One game, one hitter, read three ways:
   TILES      Zone Swing %, Decision pts, Hard Hit %, Chase %, Whiff %, each
-             against the TEAM in the same game and the team season-to-date.
+             against HIS USUAL (his other games this season; Dec 19 2026,
+             Ryker) and the TEAM season-to-date. The good / poor color is
+             judged against his usual once he has MIN_USUAL_CHANCES of that
+             stat's chances in other games, against the team until then.
   PITCHES    every located pitch he saw -- shape = what he did (swing in
              play, whiff, foul, take), color = decision (good / neutral /
              poor), gold ring = a 2-strike or 3-ball pitch.
@@ -177,20 +180,36 @@ def pitch_items(pitches, table, pa_of=None):
     return out
 
 
-def build(pitches, team_game, team_season, table, pa_count=None, pa_of=None):
+MIN_USUAL_CHANCES = 20     # his other games need this many of a stat's chances before "usual" counts
+
+
+def _usual_value(r, key):
+    """His usual for one tile, or None when his other games are too thin."""
+    if r is None or (r.get(_CHANCES.get(key, "pitches")) or 0) < MIN_USUAL_CHANCES:
+        return None
+    return _tile_value(r, key)
+
+
+def build(pitches, team_game, team_season, table, pa_count=None, pa_of=None, usual=None):
     """-> dict for visualizations.hitter_game_card. team_game / team_season:
-    flat pitch lists for the team in this game and season to date."""
+    flat pitch lists for the team in this game and season to date.
+    usual: his own pitches in his OTHER games this season (his normal)."""
     me = rates(pitches, table)
     tg = rates(team_game, table) if team_game else None
     ts = rates(team_season, table) if team_season else None
+    mu = rates(usual, table) if usual else None
     ref = ts or tg
     tiles = []
     for key, label, hib, kind, gap in TILES:
         you = _my_tile_value(me, key)
+        his = _usual_value(mu, key)
+        team_ref = _tile_value(ref, key) if ref else None
         tiles.append({"key": key, "label": label, "kind": kind, "you": you, "sub": _sub(me, key),
                       "game": _tile_value(tg, key) if tg else None,
                       "season": _tile_value(ts, key) if ts else None,
-                      "mark": _mark(you, _tile_value(ref, key) if ref else None, hib, gap)})
+                      "usual": his,
+                      "vs": "usual" if his is not None else ("team" if team_ref is not None else None),
+                      "mark": _mark(you, his if his is not None else team_ref, hib, gap)})
     areas = []
     for key, label, hint in AREAS:
         a = dict(me["areas"][key])
@@ -199,7 +218,9 @@ def build(pitches, team_game, team_season, table, pa_count=None, pa_of=None):
         areas.append({"key": key, "label": label, "hint": hint, **a,
                       "share": _pct(a["swings"], sum(x["swings"] for x in me["areas"].values())),
                       "team_game": tg["areas"][key]["swing_pct"] if tg else None,
-                      "team_season": ts["areas"][key]["swing_pct"] if ts else None})
+                      "team_season": ts["areas"][key]["swing_pct"] if ts else None,
+                      "usual": (mu["areas"][key]["swing_pct"]
+                                if mu and mu["areas"][key]["n"] >= MIN_USUAL_CHANCES else None)})
     return {"tiles": tiles, "areas": areas, "me": me, "pa": pa_count,
             "pitches": pitch_items(pitches, table, pa_of),
             "swings": [(x, z) for x, z in ((float(p.actual_plate_x), float(p.actual_plate_z)) for p in pitches
@@ -217,9 +238,11 @@ def load(db, player_id, game_id):
     pitches = hitter_pitches(db, player_id, game_id=game_id)
     if not pitches:
         return None
+    season_games = {g for (g,) in db.query(Game.game_id).filter(Game.season_id == game.season_id).all()}
+    usual = [p for p in hitter_pitches(db, player_id) if p.game_id != game_id and p.game_id in season_games]
     team = team_hitting(db, game.season_id)
     team_season = [p for ps in team.values() for p in ps]
     team_game = [p for p in team_season if p.game_id == game_id]
     pas = _group_into_plate_appearances(pitches)
     pa_of = {p.game_pitch_id: k for k, pa in enumerate(pas, start=1) for p in pa}
-    return build(pitches, team_game, team_season, dv.team_table(db), pa_count=len(pas), pa_of=pa_of)
+    return build(pitches, team_game, team_season, dv.team_table(db), pa_count=len(pas), pa_of=pa_of, usual=usual)
