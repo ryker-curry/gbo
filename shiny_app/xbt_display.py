@@ -103,8 +103,9 @@ def running_game_section(rows, review, seasons, season, update_msg=None):
          "Thrown out": r["outs"], "XB vs avg": _signed(r["above_avg"]),
          "D2 pct": str(r["d2_pctile"]) if r["d2_pctile"] is not None else "—"} for r in lines]))
     parts.append(ui.p("Each cell is extra bases taken / chances. XB vs avg = extra bases taken minus what an average D2 "
-                      "runner takes on the same chances. D2 pct = percentile of his XBT% among D2 runners with 15+ "
-                      f"chances. * fewer than {xs.MIN_RUNNER} chances (small sample).", class_="text-muted small"))
+                      "runner takes on the same chances. D2 pct = percentile of his XBT% among D2 runners with "
+                      f"{xs.MIN_RUNNER}+ chances. * fewer than {xs.MIN_RUNNER} chances: small sample, no percentile -- "
+                      "read XB vs avg instead (a few plays swing XBT% a lot).", class_="text-muted small"))
 
     ah = xs.allowed_by_hit(rows)
     if ah:
@@ -155,7 +156,7 @@ def hitter_section(line, name=None):
     cards.append({"label": "Extra bases vs average", "value": _signed(cur["above_avg"]),
                   "sub": "vs an average D2 runner on the same chances"})
     cards.append({"label": "D2 percentile", "value": str(cur["d2_pctile"]) if cur["d2_pctile"] is not None else "—",
-                  "sub": "among D2 runners with 15+ chances" if cur["d2_pctile"] is not None else f"shows at {xs.MIN_RUNNER}+ chances"})
+                  "sub": f"among D2 runners with {xs.MIN_RUNNER}+ chances" if cur["d2_pctile"] is not None else f"shows at {xs.MIN_RUNNER}+ chances"})
     for s in line["seasons"]:
         rows.append({"Season": s["season"], "Chances": s["chances"], "XBT%": _pct(s["xbt_pct"]),
                      "1st to 3rd on 1B": _frac(s["S1"]), "2nd to home on 1B": _frac(s["S2"]),

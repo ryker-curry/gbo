@@ -461,6 +461,26 @@ def _login_ui(app_state):
             ui.input_password("login_password", "Password"),
             ui.input_action_button("login_submit", "Log in", class_="btn-primary w-100 mt-3"),
             error_html,
+            # Dec 20 2026, Ryker: Enter in Email or Password logs in. Sends
+            # both box values first (text inputs reach the server on a short
+            # delay, and browser autofill may not have sent them at all),
+            # then clicks Log in. One document-level listener, so it keeps
+            # working when the login form re-renders after a failed attempt.
+            ui.tags.script("""
+            (function(){
+              if (window.__gboLoginEnter) return; window.__gboLoginEnter = true;
+              document.addEventListener('keydown', function(e){
+                if (e.key !== 'Enter' || e.isComposing) return;
+                var t = e.target;
+                if (!t || (t.id !== 'login_email' && t.id !== 'login_password')) return;
+                e.preventDefault();
+                var em = document.getElementById('login_email'), pw = document.getElementById('login_password');
+                Shiny.setInputValue('login_email', em ? em.value : '', {priority: 'event'});
+                Shiny.setInputValue('login_password', pw ? pw.value : '', {priority: 'event'});
+                var b = document.getElementById('login_submit');
+                if (b) b.click();
+              });
+            })();"""),
             ui.hr(),
             ui.p("Just want to see what GBO looks like?", class_="text-muted small", style="text-align:center;"),
             ui.input_action_button("guest_continue", "Continue as Guest", class_="btn-outline-light w-100"),

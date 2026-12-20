@@ -24,7 +24,7 @@ from analytics import xbt
 
 D2_FILE = os.path.join(os.path.dirname(__file__), "xbt_d2_2026.json")
 MIN_TEAM = 40          # chances for a team to be ranked
-MIN_RUNNER = 10        # chances before a runner's line isn't called a small sample
+MIN_RUNNER = 20        # chances before a runner gets a D2 percentile (Ryker, Dec 20 2026: under 20 = small sample; XBT% at 12 chances is +-28 pts)
 _D2 = None
 
 
@@ -168,7 +168,7 @@ def player_line(db, player_id: int) -> dict | None:
 
 # ------------------------------------------------------------------ D2 comparisons
 def runner_percentile(pct) -> int | None:
-    """Share of D2 runners (15+ chances, 2026) with a lower XBT% (ties count half)."""
+    """Share of D2 runners (MIN_RUNNER+ chances, 2026) with a lower XBT% (ties count half)."""
     sp = d2().get("runner_xbt_pct_spread") or []
     if pct is None or not sp:
         return None

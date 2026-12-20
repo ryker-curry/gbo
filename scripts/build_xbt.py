@@ -39,7 +39,7 @@ OUT_JSON = os.path.join(ROOT, "analytics", "xbt_d2_2026.json")
 OUT_CSV = os.path.join(ROOT, "data", "xbt_psu_2026.csv")
 MANUAL = {"Missouri S&T": "Missouri S&T", "Auburn Montgomery": "AUM", "Auburn University at Montgomery": "AUM",
           "East Stroudsburg": "E. Stroudsburg"}
-MIN_RUNNER = 15            # chances for a runner to be in the D2 spread
+MIN_RUNNER = 20            # chances for a runner to be in the D2 spread (same as analytics/xbt_stats.MIN_RUNNER)
 
 
 def team_map(games, d2_names):
