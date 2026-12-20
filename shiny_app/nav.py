@@ -205,6 +205,8 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
         sections.append(NavSection("Administration", [
             NavPage("user_management", "User Management", "gear"),
             NavPage("staff_assignments", "Staff Assignments", "link-45deg"),
+            # Dec 15 2026, Ryker: Velo vs Testing is Administrator-only for now.
+            NavPage("velo_testing", "Velo vs Testing", "speedometer2"),
         ]))
     elif role_name == "Head Coach":
         sections.append(NavSection("Administration", [NavPage("staff_assignments", "Staff Assignments", "link-45deg")]))

@@ -1,0 +1,80 @@
+{
+  "name": "GBO velo vs testing model v1",
+  "target": "max fastball velo (mph)",
+  "trained_on": "Driveline OpenBiomechanics high_performance, college pitchers, latest test per athlete, velo 70-100 mph, CMJ RSI-mod 0.1-2 (one bad row dropped)",
+  "n": 250,
+  "cv_r2": 0.248,
+  "cv_mae_mph": 3.42,
+  "cv_rmse_mph": 4.35,
+  "ridge_alpha": 62.10169418915616,
+  "intercept": 84.692,
+  "features": {
+    "body_weight_lb": {
+      "mean": 199.73856,
+      "sd": 21.293270981291975,
+      "coef": 0.7607445304242841,
+      "valid_range": [
+        128.57,
+        285.8
+      ]
+    },
+    "cmj_jump_height_cm": {
+      "mean": 42.060159999999996,
+      "sd": 5.866321615080975,
+      "coef": 0.17609406986457804,
+      "valid_range": [
+        25.33,
+        60.48
+      ]
+    },
+    "cmj_peak_power_w": {
+      "mean": 5279.321640000001,
+      "sd": 738.5433844740007,
+      "coef": 0.9087609786480357,
+      "valid_range": [
+        2718.03,
+        7742.72
+      ]
+    },
+    "cmj_rsi_mod": {
+      "mean": 0.62836,
+      "sd": 0.10204785868330306,
+      "coef": 0.7128107801947362,
+      "valid_range": [
+        0.33,
+        0.93
+      ]
+    },
+    "hop_jump_height_cm": {
+      "mean": 31.433919999999997,
+      "sd": 5.66581922262384,
+      "coef": 0.09617749324319541,
+      "valid_range": [
+        16.76,
+        48.52
+      ]
+    },
+    "hop_rsi": {
+      "mean": 1.5669524,
+      "sd": 0.3240346819627473,
+      "coef": 0.6256853171688722,
+      "valid_range": [
+        0.69,
+        2.51
+      ]
+    },
+    "imtp_net_pf_n": {
+      "mean": 3179.354270383743,
+      "sd": 644.3542300244568,
+      "coef": 0.4010947837795952,
+      "valid_range": [
+        1552.33,
+        5412.24
+      ]
+    }
+  },
+  "driveline_imtp_net_pf_mean": 3179.354270383743,
+  "driveline_imtp_net_pf_sd": 644.3542300244568,
+  "attribution": "Derived from The OpenBiomechanics Project (Driveline Baseball R&D; Boddy, K.), https://openbiomechanics.org. Licensed CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Changes: coefficients fit by GBO; no raw data included. Non-commercial use only; not for use by employees/contractors of professional sports organizations.",
+  "valid_range_note": "A test value outside Driveline college pitchers' 0.5th-99.5th percentile (widened 5%) is treated as a bad test: counted as missing and flagged to recheck. A bad hop height or hop RSI drops the whole hop test."
+}

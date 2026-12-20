@@ -137,6 +137,8 @@ from analytics.bullpen_metrics import average_estimated_arm_angle
 from visualizations.arsenal_plan_chart import plan_movement_figure, progress_figure
 from visualizations.best_zone_chart import best_zone_figure
 
+from analytics import xwoba
+import expected_stats_display
 import ui_helpers
 import pitch_replay
 import scoring_chances_display
@@ -2356,7 +2358,16 @@ def pitcher_profile_server(input, output, session, app_state):
             ui.HTML(pid_html.outs_xbh_html(pins.outs_per_xbh(team), "Staff, same date range", "Every pitcher on staff.")),
             class_="gbo-seq-details",
         )
-        return ui.div(s1, s2, s3, s4, s5, detail)
+        # Dec 18 2026 (Ryker): expected stats allowed (SmartPark EV/LA/spray), staff only.
+        s_x = None
+        if app_state.role_name() in STAFF_ROLES:
+            db = get_session()
+            try:
+                s_x = expected_stats_display.expected_card(xwoba.player_line(db, mine, side="pitcher"), side="pitcher",
+                                                           title="Expected Stats Allowed" + (f" (vs {who} hitters)" if who else ""))
+            finally:
+                db.close()
+        return ui.div(s1, s2, s_x, s3, s4, s5, detail)
 
     # -------------------------------------------------------------------
     # Oct 2026 reading-list views (analytics/pitch_insights.py,

@@ -257,6 +257,26 @@ def legend(rep):
     return f'<div class="legend">{"".join(items)}</div>'
 
 
+def expected_block(rep):
+    """Dec 18 2026 (Ryker): expected stats allowed from SmartPark contact, staff only."""
+    x = rep.get("expected")
+    if not x or not x.get("enough"):
+        return ""
+    r3 = lambda v: "—" if v is None else (f"{v:.3f}"[1:] if 0 <= v < 1 else f"{v:.3f}")
+    who = "batters" if rep.get("is_psu") else "our hitters"
+    tiles = [("xwOBA allowed", r3(x["xwoba"]), f'actual {r3(x["woba"])}'),
+             ("xwOBAcon", r3(x["xwobacon"]), f'actual {r3(x["wobacon"])}'),
+             ("xBA / xSLG", f'{r3(x["xba"])} / {r3(x["xslg"])}', f'actual {r3(x["avg"])} / {r3(x["slg"])}')]
+    if x.get("xera") is not None:
+        tiles.append(("xERA", f'{x["xera"]:.2f}', ""))
+    cells = "".join(f'<div class="tile"><span>{a}</span><b>{b}</b><span>{c}</span></div>' for a, b, c in tiles)
+    return (f'<h2 style="margin-top:10px">Contact quality allowed <span class="muted small" style="text-transform:none;letter-spacing:0">'
+            f'staff only</span></h2><div class="tiles">{cells}</div>'
+            f'<p class="muted small">Vs {who} in {x["games"]} SmartPark game{"s" if x["games"] != 1 else ""} '
+            f'({x["measured_bip"]} tracked balls in play). Expected = what the exit velo, launch angle and direction '
+            'of each ball usually produce; a big gap from actual is luck or defense.</p>')
+
+
 # ------------------------------------------------------------------ page
 def _page(rep):
     hand = {"R": "RHP", "L": "LHP"}.get(rep.get("throws"), "P")
@@ -283,7 +303,7 @@ def _page(rep):
  <h2>Pitch metrics</h2>{metrics_table(rep)}
  <div class="cols" style="margin-top:10px">
    <div><h2>Running game</h2>{timing_block(rep.get("timing"))}</div>
-   <div><h2>Outings we've tracked</h2>{outings_table(rep)}</div>
+   <div><h2>Outings we've tracked</h2>{outings_table(rep)}{expected_block(rep)}</div>
  </div>
  <div class="foot">{"Fall games and intrasquads (" + _e(rep.get("source") or "") + ")." if rep.get("is_psu") else "SmartPark readings from his outings at our park only (not his games elsewhere)."} Velo mph; IVB/HB inches,
  HB in the pitcher's view (righty's fastball +, righty's slider -; lefties mirror); height/side/extension feet, side from the catcher's view (+ = 1B side).

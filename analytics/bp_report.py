@@ -122,6 +122,24 @@ def _read(r):
     return f"{m['label']}: {m['value']:.0f}{unit} -- {word} {abs(diff):.0f}{pts or unit} from his normal {m['base']:.0f}{unit}."
 
 
+def bp_xwobacon(db, swings):
+    """(xwOBAcon, balls) for BP swing dicts (Dec 18 2026, Ryker): xwOBA on
+    contact from exit velo + launch angle + direction, same model as games
+    (analytics/xwoba.py). Contact quality only -- BP has no defense, so there
+    is no "actual" to compare. None until the model is switched on or under
+    xwoba.MIN_BIP_CON balls."""
+    from analytics import xwoba
+    m = xwoba.model(db)
+    if m is None:
+        return None, 0
+    balls = [(s["ev"], s["la"], xwoba.spray_bucket(s.get("dir"), s.get("side")))
+             for s in swings if s.get("ev") is not None and s.get("la") is not None]
+    if len(balls) < xwoba.MIN_BIP_CON:
+        return None, len(balls)
+    v = xwoba.xwobacon(balls, m)
+    return (round(v, 3) if v is not None else None), len(balls)
+
+
 def hitter_summary(db, session, player_id, swings, name):
     r = score_hitter_day(db, session, player_id, swings)
     batted = [s for s in swings if s.get("ev") is not None]
@@ -134,7 +152,13 @@ def hitter_summary(db, session, player_id, swings, name):
                 trend.append((h["date"], h["score"]))
         trend = trend[-5:]
     est = bp._m_bat_speed(swings)
-    return {"player_id": player_id, "name": name, **r, "read": _read(r),
+    xcon, _n = bp_xwobacon(db, swings)
+    xcon_normal = None
+    if xcon is not None:   # his normal: every earlier day of this BP type
+        prior = [x for (_sid, _pid), (_s, sw) in _hitter_days(db, session.bp_type, player_id=player_id,
+                                                               before=session.session_date).items() for x in sw]
+        xcon_normal = bp_xwobacon(db, prior)[0]
+    return {"xwobacon": xcon, "xwobacon_normal": xcon_normal,"player_id": player_id, "name": name, **r, "read": _read(r),
             "top_ev": [round(s["ev"], 1) for s in top], "longest": round(longest) if longest else None,
             "spray": [(s["dir"], s.get("dist"), s["ev"]) for s in batted if s.get("dir") is not None],
             "locs": [(s["px"], s["pz"], s.get("ev")) for s in swings if s.get("px") is not None and s.get("pz") is not None],
@@ -244,6 +268,7 @@ def session_summary(db, session_id, only_player_id=None):
                                    if s.is_pregame and game else ("Pregame" if s.is_pregame else None)},
             "hitters": hitters, "swings": len(all_sw), "batted": len(batted),
             "team": bp.session_metrics(all_sw), "team_normal": team_normal,
+            "team_xwobacon": bp_xwobacon(db, all_sw)[0],
             "spray_split": {z: sum(1 for x in batted if bp.spray(x) == z) for z in ("pull", "center", "oppo")},
             "rounds": bp.ev_by_round(all_sw),
             "top_scores": sorted([(h["name"], h["focus"], h["score"]) for h in hitters if h["score"] is not None], key=lambda t: -t[2])[:3],

@@ -40,10 +40,12 @@ Full port of pages/dashboard.py -- role-adaptive:
   pitching/hitting KPIs, schedule, and availability. Assessment/
   bucket/testing detail stays on Sports Scientist's dashboard, which
   still gets the full team_overview block plus its own section below.
-  - Administrator, Data Analyst: general overview -- roster size, open
-    IDP goals, recent assessments/sessions across all categories (the
-    original shared "everyone else" dashboard). Revisit Administrator's
-    own dashboard as a separate pass later.
+  - Administrator (Dec 20 2026): platform health only -- deployed
+    version vs GitHub, data freshness, data quality queue. See
+    admin_dashboard_display.py / analytics/admin_dashboard.py.
+  - Data Analyst: general overview -- roster size, open IDP goals,
+    recent assessments/sessions across all categories (the original
+    shared "everyone else" dashboard).
 
 Every staff view is scoped to whichever players the logged-in role can
 see (app_state.can_view_all_players(), same rule used everywhere else)
@@ -91,6 +93,7 @@ from bucket_system import compute_bucket_system
 from assessment_period import period_label
 from analytics import coach_dashboard
 import coach_dashboard_display
+import admin_dashboard_display
 import deep_link
 import ui_helpers
 import team_overview
@@ -171,6 +174,17 @@ def dashboard_server(input, output, session, app_state):
             deep_link.go(app_state, session, SCOUTING_PAGE_TITLE, team_id=tid)
 
     @reactive.effect
+    @reactive.event(input.admin_go)
+    def _admin_go():
+        req = input.admin_go() or {}
+        page, gid = req.get("page"), req.get("game_id")
+        if not page:
+            return
+        if gid and page == "Game Tracking":
+            app_state.deep_link_game_id.set(int(gid))
+        ui.update_navs("main_nav", selected=page, session=session.root_scope())
+
+    @reactive.effect
     @reactive.event(input.open_player)
     def _open_player():
         app_state.deep_link_player_id.set(int(input.open_player()))
@@ -192,6 +206,18 @@ def dashboard_server(input, output, session, app_state):
             allowed = today_box.allowed_titles(role_name, specialty, app_state.is_pitcher())
             if role_name == "Player":
                 return _player_dashboard_ui(db, current_user_id, mode, allowed)
+
+            # Dec 20 2026, Ryker: Administrator gets platform health only --
+            # deployed version, data freshness, data quality queue
+            # (admin_dashboard_display.py) -- not the team view.
+            if role_name == "Administrator":
+                return ui.div(
+                    ui_helpers.page_header(
+                        "Admin dashboard",
+                        f"{date.today().strftime('%A, %b %d')} · Is GBO working, and is the data complete?",
+                    ),
+                    admin_dashboard_display.build(db, session.ns),
+                )
 
             sections = [
                 ui_helpers.page_header(

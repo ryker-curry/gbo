@@ -62,6 +62,8 @@ from game_stats import get_pitcher_hands, compute_batting_line, batting_line_for
 from plate_discipline import compute_hitter_discipline, compute_zone_tier_discipline
 from analytics import performance_score, profile_queries
 from analytics import bat_speed
+from analytics import xwoba
+import expected_stats_display
 from analytics import hitter_hot_zones, hitter_insights, league_baselines, trends
 from analytics import decision_value, hitter_counts, leverage, zone_whiff, shape_results, decision_floor
 from visualizations import zone_whiff_chart
@@ -98,7 +100,7 @@ DISCIPLINE_PERCENTILE_METRICS = [
 HP_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_matchups": "Matchups",
            "tab_contact": "Contact", "tab_trends": "Trends"}
 HP_TAB_PARTS = {
-    "tab_summary": {"coach_summary", "overview", "ranks"},
+    "tab_summary": {"coach_summary", "overview", "ranks", "baserunning"},
     "tab_approach": {"discipline", "swing_decisions"},
     "tab_matchups": {"pitch_type", "attack", "count_damage"},
     "tab_contact": {"batted_ball", "spray_chart", "hot_zones"},
@@ -200,6 +202,7 @@ def hitter_profile_ui():
         # Dec 2026: order matters only on the tabs, which stack several of these.
         ui.output_ui("hp_coach_summary"),
         ui.output_ui("hp_overview_section"),
+        ui.output_ui("hp_baserunning_section"),   # Dec 20 2026: extra bases taken (xbt_display.py)
         ui.output_ui("hp_zone_whiff_flag"),
         ui.output_ui("hp_discipline_section"),
         ui.output_ui("hp_insights_section"),
@@ -839,6 +842,8 @@ def hitter_profile_server(input, output, session, app_state):
 
             if role in STAFF_ROLES:
                 sections.append(_bat_speed_section(db, pitches))
+                # Dec 18 2026 (Ryker): expected stats from SmartPark EV/LA/spray, staff only.
+                sections.append(expected_stats_display.expected_card(xwoba.player_line(db, pitches, side="hitter")))
 
             return ui.div(*sections)
         finally:
@@ -935,6 +940,27 @@ def hitter_profile_server(input, output, session, app_state):
                                           {"Spot": "Everything else", **summ(lo_pas)}]),
         ]
         return out
+
+    @render.ui
+    def hp_baserunning_section():
+        """Dec 20 2026 (Ryker): extra bases taken from box scores, vs D2. Players see their own."""
+        if not app_state.is_authenticated():
+            return None
+        role = app_state.role_name()
+        if role != "Player" and role not in STAFF_ROLES:
+            return None
+        req("hp_tab" in input)
+        if not _shows("baserunning"):
+            return None
+        from analytics import xbt_stats
+        import xbt_display
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            line = xbt_stats.player_line(db, pid) if pid else None
+        finally:
+            db.close()
+        return xbt_display.hitter_section(line)
 
     @render.ui
     def hp_situational_section():

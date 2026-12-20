@@ -38,6 +38,13 @@ PLUGGABLE INPUTS -- each comes from one helper, so spring swaps are local:
   - in-zone / location: strike_zone.is_in_zone on tracked locations only
     (Rapsodo / SmartPark), same as Zone Whiff %.
   - stuff: fastball velo from SmartPark rel_speed, else Rapsodo.
+  - contact quality (Dec 18 2026, Ryker): once SmartPark measures the
+    outing's balls in play, the hard-contact input becomes xwOBA on contact
+    (xwOBAcon, analytics/xwoba.py) -- every ball graded by its exit velo,
+    launch angle and direction instead of a 95 mph yes/no. Same slot and
+    weight (2 for pitchers, 1 for hitters); outings with xwOBAcon are ranked
+    against other outings with xwOBAcon, the rest keep hard contact %. The
+    75% hard-contact guardrail is unchanged.
 
 Pure functions below take plain dicts; season_ratings() does the DB work
 and is cached.
@@ -160,9 +167,19 @@ def miss_inches(p):
 
 
 # --- outing metrics (pure) -----------------------------------------------
-def pitcher_outing_metrics(pitches, fb_velos, season_fb_avg, role, game_type):
+def _xcon(bip, ball_x, min_n):
+    """Mean xwOBA on contact over this outing's measured balls in play
+    (ball_x: {game_pitch_id: expected wOBA}), or None under min_n."""
+    if not ball_x:
+        return None
+    vals = [ball_x[p.game_pitch_id] for p in bip if getattr(p, "game_pitch_id", None) in ball_x]
+    return sum(vals) / len(vals) if len(vals) >= min_n else None
+
+
+def pitcher_outing_metrics(pitches, fb_velos, season_fb_avg, role, game_type, ball_x=None):
     """pitches: GamePitch-like rows for one pitcher in one game.
-    fb_velos: fastball velos for this outing; season_fb_avg: his season avg."""
+    fb_velos: fastball velos for this outing; season_fb_avg: his season avg.
+    ball_x: {game_pitch_id: xwOBA} for measured balls in play (optional)."""
     n = len(pitches)
     bf = sum(1 for p in pitches if p.ends_plate_appearance)
     bip = [p for p in pitches if p.pitch_outcome == "In Play"]
@@ -175,11 +192,12 @@ def pitcher_outing_metrics(pitches, fb_velos, season_fb_avg, role, game_type):
         "miss": mean(misses) if len(misses) >= MIN_MISS_PITCHES else None,
         "stuff": (mean(fb_velos) - season_fb_avg) if (len(fb_velos) >= MIN_FB_VELO and season_fb_avg) else None,
         "hard": sum(1 for p in bip if is_hard(p)) / len(bip) if len(bip) >= MIN_BIP_PITCHER else None,
+        "xcon": _xcon(bip, ball_x, MIN_BIP_PITCHER),
         "rv": (-rv / bf) if bf else None,
     }
 
 
-def hitter_game_metrics(pitches, game_type):
+def hitter_game_metrics(pitches, game_type, ball_x=None):
     n = len(pitches)
     pa = sum(1 for p in pitches if p.ends_plate_appearance)
     located = [(p, strike_zone.is_in_zone(*tracked_location(p))) for p in pitches if tracked_location(p)]
@@ -199,6 +217,7 @@ def hitter_game_metrics(pitches, game_type):
         "whiff": (sum(1 for p in swings if p.pitch_outcome == "Swing and Miss") / len(swings))
                  if len(swings) >= MIN_SWINGS_WHIFF else None,
         "hard": sum(1 for p in bip if is_hard(p)) / len(bip) if len(bip) >= MIN_BIP_HITTER else None,
+        "xcon": _xcon(bip, ball_x, MIN_BIP_HITTER),
         "rv": (rv / pa) if pa else None,
     }
 
@@ -233,6 +252,16 @@ def rate(rows, inputs, n_key, full_n, res_key, full_res):
     for key, _w, hb in inputs:
         _pct_in_pool(rows, key, hb)
     _pct_in_pool(rows, "rv", True)
+    # Dec 18 2026: xwOBAcon takes the hard-contact slot where SmartPark measured
+    # the outing (ranked only against other measured outings).
+    hard_hb = next((hb for k, _w, hb in inputs if k == "hard"), None)
+    if hard_hb is not None:
+        _game_type_adjust(rows, "xcon")
+        _pct_in_pool(rows, "xcon", hard_hb)
+        for r in rows:
+            if r.get("p_xcon") is not None:
+                r["p_hard"] = r["p_xcon"]
+                r["contact_src"] = "xcon"
     for r in rows:
         got = [(r["p_" + k], w) for k, w, _ in inputs if r.get("p_" + k) is not None]
         r["n_inputs"] = len(got)
@@ -267,9 +296,10 @@ def rate_hitters(rows):
 
 
 # --- season build (pure over rows) ---------------------------------------
-def build_season(pitches, games, fb_velo_by_gp):
+def build_season(pitches, games, fb_velo_by_gp, ball_x=None):
     """pitches: every GamePitch of the season's games (pitch events only).
     games: {game_id: Game}. fb_velo_by_gp: {game_pitch_id: velo} for fastballs.
+    ball_x: {game_pitch_id: xwOBA} for SmartPark-measured balls in play.
     -> {"pitchers": {(game_id, pid): row}, "hitters": {(game_id, pid): row}}"""
     pitches = [p for p in pitches if getattr(p, "is_pitch", True) is not False]
     pitches.sort(key=lambda p: (p.game_id, p.pitch_sequence or 0))
@@ -302,13 +332,13 @@ def build_season(pitches, games, fb_velo_by_gp):
             continue
         velos = [fb_velo_by_gp[p.game_pitch_id] for p in ps if p.game_pitch_id in fb_velo_by_gp]
         role = "SP" if (gid, pid) in starter_set else "RP"
-        r = pitcher_outing_metrics(ps, velos, season_avg.get(pid), role, gtype(gid))
+        r = pitcher_outing_metrics(ps, velos, season_avg.get(pid), role, gtype(gid), ball_x)
         if r["bf"]:
             r.update(game_id=gid, player_id=pid)
             prow.append(r)
     hrow = []
     for (gid, pid), ps in by_batter.items():
-        r = hitter_game_metrics(ps, gtype(gid))
+        r = hitter_game_metrics(ps, gtype(gid), ball_x)
         if r["pa"] >= MIN_PA_HITTER:
             r.update(game_id=gid, player_id=pid)
             hrow.append(r)
@@ -343,7 +373,27 @@ def _season_ratings_uncached(db, season_id):
         for gp_id, v in (db.query(RapsodoPitch.game_pitch_id, RapsodoPitch.velocity)
                          .filter(RapsodoPitch.game_pitch_id.in_(list(fb_gp)), RapsodoPitch.velocity.isnot(None)).all()):
             velo.setdefault(gp_id, float(v))
-    return build_season(pitches, games, velo)
+    return build_season(pitches, games, velo, _ball_xwoba(db, pitches))
+
+
+def _ball_xwoba(db, pitches):
+    """{game_pitch_id: expected wOBA} for measured, non-bunt balls in play,
+    or {} when the xwOBA model isn't switched on yet."""
+    try:
+        from analytics import xwoba
+        m = xwoba.model(db)
+        if m is None:
+            return {}
+        bip = [p for p in pitches if p.pitch_outcome == "In Play" and xwoba.measured(p) and not xwoba.is_bunt(p)]
+        if not bip:
+            return {}
+        from game_stats import get_batter_hands
+        hands = get_batter_hands(db, bip)
+        return {p.game_pitch_id: m.ball_values(float(p.exit_velo), float(p.launch_angle),
+                                               xwoba._ball_spray(p, hands))["xwoba"] for p in bip}
+    except Exception:  # pragma: no cover -- ratings must still build
+        db.rollback()
+        return {}
 
 
 try:
@@ -393,6 +443,8 @@ INPUT_LABELS = {
         "stuff": ("Fastball velo", lambda v: f"{v:+.1f} mph vs his avg"),
         "hard": ("Hard contact allowed", lambda v: f"{100 * v:.0f}%"),
     },
+    "pitcher_xcon": ("xwOBA on contact allowed", lambda v: f"{v:.3f}".lstrip("0")),
+    "hitter_xcon": ("xwOBA on contact", lambda v: f"{v:.3f}".lstrip("0")),
     "hitter": {
         "decision": ("Swing decisions", lambda v: f"{100 * v:.0f}% right"),
         "zone_contact": ("Zone contact", lambda v: f"{100 * v:.0f}%"),
@@ -412,6 +464,9 @@ def drivers(row, side):
     got = []
     for key, (label, fmt) in labels.items():
         p, v = row.get("p_" + key), row.get(key)
+        if key == "hard" and row.get("contact_src") == "xcon":
+            label, fmt = INPUT_LABELS[("pitcher" if side == "pitcher" else "hitter") + "_xcon"]
+            v = row.get("xcon")
         if p is not None and v is not None:
             got.append({"key": key, "label": label, "value": fmt(v), "pct": round(100 * p)})
     if not got:

@@ -3043,3 +3043,42 @@ class CatcherThrowTiming(Base):
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Extra bases taken from box-score play-by-play (Dec 20 2026, Ryker). One row
+# per extra-base chance in PSU's games (PSU and opponent runners). Rules:
+# analytics/xbt.py; numbers + D2 comparison: analytics/xbt_stats.py.
+# Table setup: python3 -m migrations.migrate_xbt
+# ---------------------------------------------------------------------------
+
+class XbtChance(Base):
+    """chance: S1 (runner on 1st, single), S2 (runner on 2nd, single), D1
+    (runner on 1st, double). result: X extra base, H held, O thrown out,
+    B blocked by the runner ahead (not a chance), E moved up on an error (not
+    a chance). review_status: auto, needs_review (play-by-play unclear; left
+    out until staff decide), confirmed (counted as parsed), dropped."""
+    __tablename__ = "xbt_chances"
+    __table_args__ = (UniqueConstraint("box_score_url", "half_no", "row_no", "runner_name", "chance", name="uq_xbt_play"),)
+
+    xbt_chance_id = Column(Integer, primary_key=True)
+    season = Column(Integer, nullable=False)
+    game_date = Column(Date, nullable=True)
+    box_score_url = Column(String(200), nullable=False)
+    half_no = Column(Integer, nullable=False)
+    row_no = Column(Integer, nullable=False)
+    inning = Column(String(20), nullable=True)
+    bat_team = Column(String(120), nullable=True)
+    field_team = Column(String(120), nullable=True)
+    is_psu_batting = Column(Boolean, nullable=False, default=False)
+    runner_name = Column(String(120), nullable=False)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="SET NULL"), nullable=True)
+    chance = Column(String(2), nullable=False)
+    result = Column(String(1), nullable=False)
+    hit_to = Column(String(40), nullable=True)
+    flags = Column(String(200), nullable=True)
+    play_text = Column(Text, nullable=True)
+    review_status = Column(String(14), nullable=False, default="auto")
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

@@ -7,7 +7,7 @@ Math: analytics/video_timing.py. Display: video_timing_display.py.
 
 from datetime import date
 
-from shiny import module, ui, render, req
+from shiny import module, ui, render, req, reactive
 
 from database import get_session
 from analytics import video_timing as vt
@@ -16,6 +16,7 @@ import video_timing_display as vtd
 import play_race_panel
 import ui_helpers
 import run_replay
+import xbt_display
 
 
 def _season_of(play):
@@ -35,6 +36,8 @@ def running_game_ui():
         ui_helpers.page_header("Running Game", "Times to the plate, holds and tempo from game video"),
         ui.output_ui("rg_filters"),
         ui.output_ui("rg_body"),
+        # Dec 20 2026, Ryker: Extra Bases Taken from box-score play-by-play, vs all of D2.
+        ui.output_ui("rg_xbt"),
         # Dec 12 2026, Ryker: Running Game Replay -- real, fully timed steals,
         # pickoffs and throwdowns (catcher view = pick a catcher).
         ui.output_ui("rg_run_replay"),
@@ -129,6 +132,75 @@ def running_game_server(input, output, session, app_state):
         if season != "__all__":
             plays = [p for p in plays if _season_of(p) == season]
         return run_replay.replay_ui(plays, empty="No plays for these filters.")
+
+    # ---- Extra Bases Taken (Dec 20 2026, Ryker). Box-score plays (analytics/xbt_import.py),
+    # numbers and D2 comparison (analytics/xbt_stats.py), display (xbt_display.py). Not tied to the
+    # page's date range: a season picker of its own. ----
+    xbt_tick = reactive.Value(0)
+    xbt_msg = reactive.Value(None)
+
+    @render.ui
+    def rg_xbt():
+        if not _allowed():
+            return None
+        xbt_tick()
+        from analytics import xbt_stats as xs
+        db = get_session()
+        try:
+            seasons = xs.seasons(db)
+            with reactive.isolate():
+                picked = input.rg_xbt_season() if "rg_xbt_season" in input else None
+            season = int(picked) if picked and picked.isdigit() and int(picked) in seasons else (seasons[0] if seasons else None)
+            rows = xs.load(db, season) if season else []
+            review = xs.needs_review(db)
+        finally:
+            db.close()
+        return xbt_display.running_game_section(rows, review, seasons, season, xbt_msg())
+
+    @reactive.effect
+    @reactive.event(input.rg_xbt_season, ignore_init=True)
+    def _xbt_season():
+        xbt_tick.set(xbt_tick() + 1)
+
+    @reactive.effect
+    @reactive.event(input.rg_xbt_update)
+    def _xbt_update():
+        if not _allowed():
+            return
+        from analytics import xbt_import
+        db = get_session()
+        try:
+            ui.notification_show("Reading PSU box scores...", duration=4)
+            res = xbt_import.update_from_site(db)
+        except Exception as e:
+            db.rollback()
+            res = {"message": f"Update failed ({type(e).__name__}: {str(e)[:150]})."}
+        finally:
+            db.close()
+        xbt_msg.set(res["message"])
+        xbt_tick.set(xbt_tick() + 1)
+
+    def _xbt_set(status):
+        if not _allowed() or "rg_xbt_pick" not in input or not input.rg_xbt_pick():
+            return
+        from analytics import xbt_stats as xs
+        db = get_session()
+        try:
+            xs.set_review(db, int(input.rg_xbt_pick()), status, app_state.user_id())
+        finally:
+            db.close()
+        xbt_msg.set(None)
+        xbt_tick.set(xbt_tick() + 1)
+
+    @reactive.effect
+    @reactive.event(input.rg_xbt_keep)
+    def _xbt_keep():
+        _xbt_set("confirmed")
+
+    @reactive.effect
+    @reactive.event(input.rg_xbt_drop)
+    def _xbt_drop():
+        _xbt_set("dropped")
 
     @render.ui
     def rg_play_races():

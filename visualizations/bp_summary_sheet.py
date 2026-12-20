@@ -169,6 +169,11 @@ def hitter_page(h, ss, coach=True):
     bs = ""
     if h.get("bat_speed") is not None:
         bs = f'<div class="tile"><b>{h["bat_speed"]:.1f}</b><span>Bat speed ({"Blast" if h.get("bat_measured") else "est."})</span></div>'
+    # Dec 18 2026 (Ryker): xwOBA on contact, staff only (coach sheet).
+    if coach and h.get("xwobacon") is not None:
+        xn = h.get("xwobacon_normal")
+        bs += (f'<div class="tile"><b>{_r3(h["xwobacon"])}</b><span>xwOBAcon'
+               + (f' (normal {_r3(xn)})' if xn is not None else "") + '</span></div>')
     flags = ""
     if coach and h.get("flags"):
         flags = '<h2 style="margin-top:10px">Flags</h2><ul>' + "".join(f'<li class="flag">{_e(f)}</li>' for f in h["flags"]) + "</ul>"
@@ -206,6 +211,11 @@ def hitter_page(h, ss, coach=True):
  <div class="foot">Normal = his average on earlier {"pregame" if ss.get("pregame") else "practice"} {_e(bp.BP_TYPES.get(ss["type"], ss["type"]).lower())} BP days{" with the same machine setting" if h.get("same_setting") else ""}.
  Hard-hit = 95+ mph. Sweet spot = 8-32 deg launch angle. Spray: pull / center / oppo split at 15 deg off straightaway. Hollow dots = no distance in the file.</div>
 </div>"""
+
+
+def _r3(v):
+    s_ = f"{float(v):.3f}"
+    return s_[1:] if s_.startswith("0.") else s_
 
 
 def _score_chip(v):
@@ -275,7 +285,8 @@ def team_page(s):
   <tbody>{board}</tbody></table>
  <div class="cols" style="margin-top:10px">
   <div><h2>Team vs normal</h2><table class="mini"><thead><tr><th class="l">Metric</th><th>Today</th><th>Normal</th><th>+/-</th></tr></thead>
-   <tbody>{team_rows}</tbody></table><p class="small">{split}</p></div>
+   <tbody>{team_rows}</tbody></table><p class="small">{split}</p>
+   {f'<p class="small">Team xwOBAcon: <b>{_r3(s["team_xwobacon"])}</b> <span class="muted">(staff only; expected wOBA on contact from EV, launch angle and direction)</span></p>' if s.get("team_xwobacon") is not None else ""}</div>
   <div><h2>Team spray chart</h2>{spray_svg([pt for h in s["hitters"] for pt in (h.get("spray") or [])])}{_ev_legend()}</div>
   <div><h2>Fade check</h2>{f'<table class="mini"><thead><tr><th class="l">Round</th><th>Avg EV</th><th>Balls</th></tr></thead><tbody>{rounds}</tbody></table>' if rounds else '<p class="muted">No rounds in this file.</p>'}</div>
   <div><h2>Top focus scores</h2><ul>{tops}</ul><h2 style="margin-top:8px">Hardest hit</h2><ul>{evs}</ul>

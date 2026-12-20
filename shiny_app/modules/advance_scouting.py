@@ -339,7 +339,7 @@ def advance_scouting_server(input, output, session, app_state):
             try:
                 sel = input.adv_psu_hitter()
                 ids = [h["id"] for h in hitter_scouting.psu_hitters(db)] if sel == "__all__" else [int(sel)]
-                data = hitter_scouting.build_psu(db, ids)
+                data = hitter_scouting.build_psu(db, ids, expected=_staff())
             finally:
                 db.close()
             if not data["hitters"]:
@@ -370,7 +370,8 @@ def advance_scouting_server(input, output, session, app_state):
                 if not _staff():
                     return None
                 shown = adv.build_hitters(db, r.opponent_team_id, lines)
-                data = hitter_scouting.build(db, r.opponent_team_id, {h["id"]: h["line"] for h in shown}, r.series_date)
+                data = hitter_scouting.build(db, r.opponent_team_id, {h["id"]: h["line"] for h in shown}, r.series_date,
+                                             expected=True)
                 if not data["hitters"]:
                     return ui_helpers.empty_state("No pitches charted against their hitters yet.")
                 try:
@@ -379,7 +380,14 @@ def advance_scouting_server(input, output, session, app_state):
                     db.rollback()   # table not created yet -- run migrations.migrate_catcher_throws
                     catchers = []
                 team = db.query(OpponentTeam).filter(OpponentTeam.team_id == r.opponent_team_id).first()
-                html = render_hitter_breakdown(data, catchers, team.team_name if team else "")
+                # Dec 20 2026 (Ryker): their runners' extra bases taken, vs all of D2 and vs PSU.
+                try:
+                    from analytics import xbt_stats
+                    import xbt_display
+                    xbt_html = xbt_display.scouting_block(xbt_stats.scouting_team_line(db, team.team_name)) if team else ""
+                except Exception:
+                    db.rollback(); xbt_html = ""
+                html = render_hitter_breakdown(data, catchers, team.team_name if team else "", xbt_html)
                 return ui.div(ui.HTML(html), style="padding:8px 0 24px;overflow-x:auto;")
             data = adv.build(db, r.opponent_team_id, r.roles or {}, lines)
             # Their-hitter pages are for our pitchers/staff; hitters reading a

@@ -177,6 +177,21 @@ def catchers_table(cs, pitcher_ttp=None):
             'Add the pitcher\'s time to plate (Opponent Pitchers) -- about 3.3 s total is the line for an average runner.</p>')
 
 
+def expected_block(h, psu=False):
+    """Dec 18 2026 (Ryker): expected stats, staff only (h["expected"] is only set for staff)."""
+    x = h.get("expected")
+    if not x or not x.get("enough"):
+        return ""
+    r3 = lambda v: "—" if v is None else (f"{v:.3f}"[1:] if 0 <= v < 1 else f"{v:.3f}")
+    rows = "".join(f'<tr><td class="l">{a}</td><td><b>{r3(x[k])}</b></td><td>{r3(x[k2])}</td></tr>'
+                   for a, k, k2 in (("wOBA", "xwoba", "woba"), ("wOBA on contact", "xwobacon", "wobacon"),
+                                    ("AVG", "xba", "avg"), ("SLG", "xslg", "slg")))
+    return (f'<h2 style="margin-top:10px">Contact quality <span class="muted small" style="text-transform:none;letter-spacing:0">staff only</span></h2>'
+            f'<table class="mini"><thead><tr><th class="l"></th><th>Expected</th><th>Actual</th></tr></thead><tbody>{rows}</tbody></table>'
+            f'<p class="muted small">{x["games"]} SmartPark game{"s" if x["games"] != 1 else ""}{"" if psu else " vs us"}, '
+            f'{x["measured_bip"]} tracked balls in play. Expected = what his exit velo, launch angle and direction usually produce.</p>')
+
+
 # ------------------------------------------------------------------ pages
 def _hitter_page(h, psu=False):
     b = h["b"]
@@ -194,7 +209,7 @@ def _hitter_page(h, psu=False):
   <div style="flex:.9"><h2>{"Where he's been pitched" if psu else "Where we've pitched him"}</h2>{zone_svg(b["points"], b["side"] or h.get("bats"))}{_legend(types)}</div>
   <div>{"" if psu else "<h2>Plan of attack</h2>" + plan_block(b["plan"])}<h2 style="margin-top:{0 if psu else 10}px">Seeing the ball?</h2>{seeing_block(b["seeing"])}</div>
   <div><h2>On time? (fouls)</h2>{timing_table(b["timing"])}
-   <h2 style="margin-top:10px">How we got him out</h2>{put_aways_block(b["put_aways"])}{notes}</div>
+   <h2 style="margin-top:10px">How we got him out</h2>{put_aways_block(b["put_aways"])}{expected_block(h, psu)}{notes}</div>
  </div>
  <div class="cols" style="margin-top:8px">
   <div><h2>Swing decisions by pitch</h2>{decisions_table(b["decisions"])}</div>
@@ -361,7 +376,7 @@ def _hitter_page2(h, kicker, psu=False):
 </div>"""
 
 
-def _team_page(data, catchers, team_name):
+def _team_page(data, catchers, team_name, xbt_html=""):
     lineup = "".join(
         f'<tr><td>{h["order"] or ""}</td><td class="l"><b>{_e(h["name"])}</b></td><td>{_e(h.get("bats") or "")}</td>'
         f'<td>{h["b"]["pa"]}</td><td class="l">{_e(next((t["type"] + ": " + t["read"] for t in h["b"]["timing"] if t["read"]), "—"))}</td>'
@@ -370,7 +385,7 @@ def _team_page(data, catchers, team_name):
 <div class="pg">
  <div class="top"><div><div class="kicker">Opponent hitters &amp; catchers</div><h1>{_e(team_name)}</h1>
   <div class="sub">{len(data["hitters"])} hitter{"s" if len(data["hitters"]) != 1 else ""} we've faced</div></div><div class="sub">Printed {date.today().strftime("%m/%d/%y")}</div></div>
- <h2>Their catchers -- pop time</h2>{catchers_table(catchers)}
+ <h2>Their catchers -- pop time</h2>{catchers_table(catchers)}{xbt_html}
  <div class="cols" style="margin-top:10px">
   <div style="flex:1.4"><h2>Lineup at a glance</h2><table class="mini"><thead><tr><th>#</th><th class="l">Hitter</th><th>B</th><th>PA</th>
    <th class="l">Timing read</th><th class="l">Plan check</th></tr></thead><tbody>{lineup}</tbody></table></div>
@@ -379,8 +394,9 @@ def _team_page(data, catchers, team_name):
 </div>"""
 
 
-def render(data, catchers, team_name=""):
-    pages = _team_page(data, catchers, team_name) + "".join(_hitter_page(h) + _hitter_page2(h, "Opponent hitter")
+def render(data, catchers, team_name="", xbt_html=""):
+    """xbt_html: their runners' extra bases taken (xbt_display.scouting_block, Dec 20 2026)."""
+    pages = _team_page(data, catchers, team_name, xbt_html) + "".join(_hitter_page(h) + _hitter_page2(h, "Opponent hitter")
                                                             for h in data["hitters"])
     return f'<div class="gbo-opr">{CSS}{pages}</div>'
 

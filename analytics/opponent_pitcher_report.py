@@ -620,6 +620,21 @@ def add_comps(db, rep, key):
     return rep
 
 
+def expected_for(db, pitches, intrasquad_ok=False):
+    """Expected stats allowed (analytics/xwoba.py) over these GamePitch rows,
+    SmartPark-tracked games only. Dec 18 2026 (Ryker): STAFF ONLY -- the
+    opponent pitcher page is staff-only today; if players ever get published
+    reports, drop rep["expected"] from their copy. None on any failure."""
+    try:
+        from analytics import xwoba
+        if not intrasquad_ok:
+            pitches = [p for p in pitches if not (p.game is not None and p.game.is_intrasquad)]
+        return xwoba.player_line(db, pitches, side="pitcher")
+    except Exception:
+        db.rollback()
+        return None
+
+
 def psu_report(db, player_id, date_from=None, date_to=None):
     """A PSU pitcher's report in the same layout (January intrasquads): SmartPark once he has
     MIN_SMARTPARK_FOR_PSU readings, Rapsodo game pitches before that. Intrasquads count."""
@@ -640,6 +655,9 @@ def psu_report(db, player_id, date_from=None, date_to=None):
     rep.update(name=f"{p.first_name} {p.last_name}", team="Pitt State", jersey=p.jersey_number, notes=None,
                throws=_hand(p.throws) or rep["throws"], source=source, is_psu=True)
     rep["height_in"] = float(p.height_in) if p.height_in else None
+    from analytics import profile_queries
+    rep["expected"] = expected_for(db, profile_queries.get_pitcher_profile_pitches(
+        db, player_id, date_from=date_from, date_to=date_to), intrasquad_ok=True)
     return add_comps(db, rep, key)
 
 
@@ -682,6 +700,14 @@ def report(db, opponent_player_id, date_from=None, date_to=None):
     rep["fig_colors"] = ((opp.team.primary_color, opp.team.uniform_color)
                          if opp.team is not None and getattr(opp.team, "primary_color", None) else None)
     rep["height_in"] = float(opp.height_in) if getattr(opp, "height_in", None) else None
+    q = (db.query(GamePitch).join(Game, GamePitch.game_id == Game.game_id)
+         .options(joinedload(GamePitch.game))
+         .filter(GamePitch.is_our_team_batting.is_(True), GamePitch.opponent_player_id == opponent_player_id))
+    if date_from is not None:
+        q = q.filter(Game.game_date >= date_from)
+    if date_to is not None:
+        q = q.filter(Game.game_date <= date_to)
+    rep["expected"] = expected_for(db, q.all())
     return add_comps(db, rep, ("o", opponent_player_id))
 
 

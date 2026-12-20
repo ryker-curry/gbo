@@ -443,9 +443,21 @@ def team_setups(all_pas, min_n=4):
     return setups(all_pas, min_n=min_n)
 
 
-def build(db, opponent_team_id, plan_lines=None, since=None):
+def _expected(db, pitches):
+    """Dec 18 2026 (Ryker): expected stats (analytics/xwoba.py), staff only --
+    callers pass expected=True only for staff. None on any failure."""
+    try:
+        from analytics import xwoba
+        return xwoba.player_line(db, pitches, side="hitter")
+    except Exception:
+        db.rollback()
+        return None
+
+
+def build(db, opponent_team_id, plan_lines=None, since=None, expected=False):
     """{'hitters': [{id, name, bats, order, notes, b: hitter_breakdown}], 'team_setups': [...]} for their
-    hitters, lineup order first. plan_lines = {opponent_player_id: the one-line plan shown on the report}."""
+    hitters, lineup order first. plan_lines = {opponent_player_id: the one-line plan shown on the report}.
+    expected=True (staff only) adds h["expected"] -- xwOBA etc. vs us in SmartPark games."""
     from models import OpponentPlayer, SmartParkPitch
     from analytics.advance_scouting import usual_order
     plan_lines = plan_lines or {}
@@ -476,7 +488,8 @@ def build(db, opponent_team_id, plan_lines=None, since=None):
         rows = pitch_rows(pitches, op.bats, loc, sp_by_gp, phands)
         all_pas.extend(row_pas(rows))
         out.append({"id": pid, "name": op.player_name, "bats": op.bats, "order": order.get(pid), "notes": op.notes,
-                    "b": hitter_breakdown(rows, plan_lines.get(pid), since, pline)})
+                    "b": hitter_breakdown(rows, plan_lines.get(pid), since, pline),
+                    "expected": _expected(db, pitches) if expected else None})
     out.sort(key=lambda h: (h["order"] or 99, -h["b"]["pa"], h["name"]))
     return {"hitters": out, "team_setups": team_setups(all_pas)}
 
@@ -507,7 +520,7 @@ def psu_hitters(db, date_from=None):
     return out
 
 
-def build_psu(db, player_ids, date_from=None):
+def build_psu(db, player_ids, date_from=None, expected=False):
     """Our hitters in the same breakdown (January intrasquads): every game we've charted, intrasquads
     included. No plan line -- plans live on opponent reports."""
     from models import Player, SmartParkPitch, Game, GamePitch
@@ -534,5 +547,6 @@ def build_psu(db, player_ids, date_from=None):
         sp_by_gp = {s.game_pitch_id: s for s in db.query(SmartParkPitch).filter(SmartParkPitch.game_pitch_id.in_(ids)).all()}
         rows = pitch_rows(ps, p.bats, loc, sp_by_gp, phands, batter_is_psu=True)
         out.append({"id": pid, "name": f"{p.first_name} {p.last_name}", "bats": p.bats, "order": None, "notes": None,
-                    "b": hitter_breakdown(rows, None, None, pline)})
+                    "b": hitter_breakdown(rows, None, None, pline),
+                    "expected": _expected(db, ps) if expected else None})
     return {"hitters": out, "team_setups": []}
