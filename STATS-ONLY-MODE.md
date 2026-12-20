@@ -54,7 +54,7 @@ A page missing from the nav is never rendered, so this is the access gate too.
 ## Eventually (when the Player Development Model is complete)
 
 1. **Turn it off:** set `GBO_STATS_ONLY=off` on Posit Connect and redeploy. Every page, tab, column and section above comes back unchanged.
-2. **Dashboard redesign:** the coach Dashboard is done (Dec 17, 2026: `analytics/coach_dashboard.py`, `shiny_app/coach_dashboard_display.py`). Still to decide: the other staff roles' and the player Dashboard.
+2. **Dashboard redesign:** the coach Dashboard is done (Dec 17, 2026: `analytics/coach_dashboard.py`, `shiny_app/coach_dashboard_display.py`). Administrator has its own Admin dashboard (Dec 20, 2026: deployed version, data freshness, data quality queue; it isn't affected by stats-only mode). The Sports Scientist dashboard is built (Dec 20, 2026: testing coverage, decline watch, readiness and workload, research data status; `analytics/sports_science_dashboard.py`, `shiny_app/sports_science_dashboard_display.py`). Sports Scientists see it once the mode is off, and Admin can preview it now from the View picker. Still to decide: the other staff roles' and the player Dashboard.
 3. **Bring back development content as the model lands:** Player Profile goes back to development first (hero card, Assessments / Mobility / VALD / Development tabs), and Roster gets its flag and test columns back. Overall scores (Power Score, Rotational score, etc.) are planned to return once they're tuned outside GBO first.
 4. **Decide before turning off:** whether Strength Coach / AT should get stats pages; whether weekly report emails should match the app.
 5. **When it's no longer needed:** delete `stats_only.py` and the `stats_only` checks in `nav.py`, `modules/player_profile.py`, `modules/roster.py`, `modules/research_project.py`, `modules/weekly_report.py` and `modules/how_to_read.py` (search the repo for `stats_only`).
@@ -62,3 +62,4 @@ A page missing from the nav is never rendered, so this is the access gate too.
 ## Change log
 - **Dec 6, 2026:** Stats-only mode added (this file).
 - **Dec 17, 2026:** Head Coach and Coach get the new Coach Dashboard and land on it.
+- **Dec 20, 2026:** Admin dashboard and Sports Scientist dashboard (preview-only for Admin until the mode is off).

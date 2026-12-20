@@ -80,7 +80,7 @@ from models import (
     AssessmentTestType, AssessmentCategory, IDPGoal, IDPStatus,
     TrainingSession, TeamScheduleEvent, TeamEventType, User,
     PlayerAssignment, ATAppointment, TrainingRoutine, BullpenSession,
-    HitterTrackingSession, Game, Season,
+    Game, Season,
 )
 from game_stats import (
     get_pitching_pitches, get_batting_pitches, compute_pitching_line, compute_batting_line,
@@ -94,6 +94,7 @@ from assessment_period import period_label
 from analytics import coach_dashboard
 import coach_dashboard_display
 import admin_dashboard_display
+import sports_science_dashboard_display
 import deep_link
 import ui_helpers
 import team_overview
@@ -135,6 +136,16 @@ def dashboard_server(input, output, session, app_state):
             return None
         role_name = app_state.role_name()
         specialty = app_state.coach_specialty()
+        # Dec 20 2026, Ryker: Administrator can preview other roles' new
+        # dashboards (Sports Scientist is hidden from its own role while
+        # stats-only mode is on).
+        if role_name == "Administrator":
+            return ui.div(
+                ui.input_select("dash_view", "View", {"admin": "Admin dashboard",
+                                                      "ss": "Preview: Sports Scientist dashboard"},
+                                selected="admin", width="300px"),
+                class_="mb-2",
+            )
         # Dec 2026, Ryker: coaches get the new Coach Dashboard (next game,
         # team snapshot, who's hot / cold) with a season picker instead of
         # the old Current Season / Last 5 Games toggle.
@@ -177,7 +188,11 @@ def dashboard_server(input, output, session, app_state):
     @reactive.event(input.admin_go)
     def _admin_go():
         req = input.admin_go() or {}
-        page, gid = req.get("page"), req.get("game_id")
+        page, gid, pid = req.get("page"), req.get("game_id"), req.get("player_id")
+        if pid:
+            app_state.deep_link_player_id.set(int(pid))
+            ui.update_navs("main_nav", selected="Player Profile", session=session.root_scope())
+            return
         if not page:
             return
         if gid and page == "Game Tracking":
@@ -210,13 +225,29 @@ def dashboard_server(input, output, session, app_state):
             # Dec 20 2026, Ryker: Administrator gets platform health only --
             # deployed version, data freshness, data quality queue
             # (admin_dashboard_display.py) -- not the team view.
-            if role_name == "Administrator":
+            view = input.dash_view() if (role_name == "Administrator" and "dash_view" in input) else "admin"
+            if role_name == "Administrator" and view == "admin":
                 return ui.div(
                     ui_helpers.page_header(
                         "Admin dashboard",
                         f"{date.today().strftime('%A, %b %d')} · Is GBO working, and is the data complete?",
                     ),
                     admin_dashboard_display.build(db, session.ns),
+                )
+
+            # Dec 20 2026, Ryker: Sports Scientist dashboard -- testing
+            # coverage, decline watch, readiness/workload, research data
+            # (sports_science_dashboard_display.py). Replaces the old team
+            # overview + old sports scientist section for this role. Hidden from
+            # Sports Scientists while stats-only mode is on (no Dashboard page).
+            if role_name == "Sports Scientist" or (role_name == "Administrator" and view == "ss"):
+                return ui.div(
+                    ui_helpers.page_header(
+                        "Sports science dashboard",
+                        f"{date.today().strftime('%A, %b %d')} · Testing, decline watch, readiness, research data"
+                        + (" · Preview" if role_name == "Administrator" else ""),
+                    ),
+                    sports_science_dashboard_display.build(db, session.ns, role_name),
                 )
 
             sections = [
@@ -300,8 +331,6 @@ def dashboard_server(input, output, session, app_state):
                 sections.append(_athletic_trainer_section(db, players, player_ids))
             elif role_name == "Strength Coach":
                 sections.append(_strength_coach_section(db, players, player_ids, week_ago))
-            elif role_name == "Sports Scientist":
-                sections.append(_sports_scientist_section(db, players, player_ids, week_ago))
             elif role_name == "Coach" and specialty == "Pitching":
                 if app_state.role_title() == "Pitching Strategist":
                     try:
@@ -776,131 +805,6 @@ def _strength_coach_section(db, players, player_ids, week_ago):
             for s in recent_lifting
         ],
         empty_message="No completed Lifting assignments yet.",
-    ))
-
-    return ui.div(*sections)
-
-
-# =============================================================================
-# SPORTS SCIENTIST -- data/analytics focus
-# =============================================================================
-
-def _sports_scientist_section(db, players, player_ids, week_ago):
-    assessments_this_week = (
-        db.query(Assessment)
-        .filter(Assessment.player_id.in_(player_ids), Assessment.assessment_date >= week_ago)
-        .count()
-    )
-
-    completed_status = db.query(IDPStatus).filter(IDPStatus.status_name == "Completed").first()
-    open_goals_query = db.query(IDPGoal).options(joinedload(IDPGoal.player), joinedload(IDPGoal.target_test_type)).filter(IDPGoal.player_id.in_(player_ids))
-    if completed_status:
-        open_goals_query = open_goals_query.filter(IDPGoal.status_id != completed_status.status_id)
-    open_goals = open_goals_query.all()
-
-    overdue_goals = [g for g in open_goals if g.target_date and g.target_date < date.today()]
-
-    bullpen_sessions_this_week = (
-        db.query(BullpenSession)
-        .filter(BullpenSession.player_id.in_(player_ids), BullpenSession.session_date >= week_ago)
-        .count()
-    )
-    hitter_sessions_this_week = (
-        db.query(HitterTrackingSession)
-        .filter(HitterTrackingSession.player_id.in_(player_ids), HitterTrackingSession.session_date >= week_ago)
-        .count()
-    )
-
-    sections = [ui_helpers.render_kpi_cards([
-        {"label": "Assessments This Week", "value": str(assessments_this_week)},
-        {"label": "Open IDP Goals", "value": str(len(open_goals))},
-        {"label": "Goals Overdue", "value": str(len(overdue_goals))},
-        {"label": "Tracked Sessions This Week", "value": str(bullpen_sessions_this_week + hitter_sessions_this_week)},
-    ])]
-
-    sections.append(ui.hr())
-    sections.append(ui.h5("Player status", class_="gbo-section-title"))
-    status_counts = {}
-    for p in players:
-        name = p.status.status_name if p.status else "Unknown"
-        status_counts[name] = status_counts.get(name, 0) + 1
-    sections.append(ui.p(" · ".join(f"{name}: {count}" for name, count in status_counts.items()) or "—"))
-
-    sections.append(ui.hr())
-    sections.append(ui.h5("Goals needing attention", class_="gbo-section-title"))
-    sections.append(ui_helpers.render_dict_table(
-        [
-            {
-                "Player": f"{g.player.first_name} {g.player.last_name}" if g.player else "—",
-                "Metric": g.target_test_type.test_name if g.target_test_type else "—",
-                "Target date": g.target_date.strftime("%Y-%m-%d (%a)") if g.target_date else "—",
-            }
-            for g in overdue_goals
-        ],
-        empty_message="No open goals are past their target date.",
-    ))
-
-    sections.append(ui.hr())
-    sections.append(ui.h5("Recent assessments (all categories)", class_="gbo-section-title"))
-    recent_assessments = (
-        db.query(Assessment)
-        .options(joinedload(Assessment.player), joinedload(Assessment.category))
-        .filter(Assessment.player_id.in_(player_ids))
-        .order_by(Assessment.assessment_date.desc())
-        .limit(15)
-        .all()
-    )
-    sections.append(ui_helpers.render_dict_table(
-        [
-            {
-                "Date": period_label(a.assessment_date),
-                "Player": f"{a.player.first_name} {a.player.last_name}" if a.player else "—",
-                "Category": a.category.category_name if a.category else "—",
-            }
-            for a in recent_assessments
-        ],
-        empty_message="No assessments recorded yet.",
-    ))
-
-    sections.append(ui.hr())
-    sections.append(ui.h5("Recent tracked sessions (Bullpen + Hitter Tracking)", class_="gbo-section-title"))
-    recent_bullpens = (
-        db.query(BullpenSession)
-        .options(joinedload(BullpenSession.player), joinedload(BullpenSession.bullpen_type))
-        .filter(BullpenSession.player_id.in_(player_ids))
-        .order_by(BullpenSession.session_date.desc())
-        .limit(8)
-        .all()
-    )
-    recent_hitter_sessions = (
-        db.query(HitterTrackingSession)
-        .options(joinedload(HitterTrackingSession.player), joinedload(HitterTrackingSession.session_type))
-        .filter(HitterTrackingSession.player_id.in_(player_ids))
-        .order_by(HitterTrackingSession.session_date.desc())
-        .limit(8)
-        .all()
-    )
-    combined_sessions = sorted(
-        [
-            {
-                "Date": b.session_date,
-                "Player": f"{b.player.first_name} {b.player.last_name}" if b.player else "—",
-                "Type": f"Bullpen: {b.bullpen_type.type_name}" if b.bullpen_type else "Bullpen",
-            }
-            for b in recent_bullpens
-        ] + [
-            {
-                "Date": h.session_date,
-                "Player": f"{h.player.first_name} {h.player.last_name}" if h.player else "—",
-                "Type": h.session_type.type_name if h.session_type else "Hitter Tracking",
-            }
-            for h in recent_hitter_sessions
-        ],
-        key=lambda r: r["Date"], reverse=True,
-    )[:10]
-    sections.append(ui_helpers.render_dict_table(
-        [{"Date": r["Date"].strftime("%Y-%m-%d (%a)"), "Player": r["Player"], "Type": r["Type"]} for r in combined_sessions],
-        empty_message="No tracked sessions logged yet.",
     ))
 
     return ui.div(*sections)

@@ -23,12 +23,16 @@ def _chip(status):
     return ui_helpers.status_chip(cls, label)
 
 
-def _go(page, game_id=None, label="Open"):
-    if not page:
+def _go(page, game_id=None, label="Open", player_id=None, small=True):
+    """Link handled by dashboard.py's admin_go effect (shared by the
+    Sports Scientist dashboard). player_id opens that player's profile."""
+    if not page and not player_id:
         return None
-    attrs = {"href": "#", "class": "gbo-admin-go small", "data-page": page}
+    attrs = {"href": "#", "class": "gbo-admin-go" + (" small" if small else ""), "data-page": page or "Player Profile"}
     if game_id:
         attrs["data-game-id"] = str(game_id)
+    if player_id:
+        attrs["data-player-id"] = str(player_id)
     return ui.tags.a(label, **attrs)
 
 
@@ -107,8 +111,9 @@ def click_script(root_id, input_id):
         var a = e.target.closest ? e.target.closest('.gbo-admin-go') : null;
         if (!a) return;
         e.preventDefault();
-        var gid = a.getAttribute('data-game-id');
-        Shiny.setInputValue('{input_id}', {{page: a.getAttribute('data-page'), game_id: gid ? parseInt(gid) : null, t: Date.now()}}, {{priority: 'event'}});
+        var gid = a.getAttribute('data-game-id'), pid = a.getAttribute('data-player-id');
+        Shiny.setInputValue('{input_id}', {{page: a.getAttribute('data-page'), game_id: gid ? parseInt(gid) : null,
+                                           player_id: pid ? parseInt(pid) : null, t: Date.now()}}, {{priority: 'event'}});
       }});
     }})();""")
 
