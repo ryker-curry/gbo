@@ -81,5 +81,6 @@ def test_coaches_land_on_dashboard_in_stats_only(monkeypatch):
     for role in ("Head Coach", "Coach"):
         assert "dashboard" in stats_only.allowed_pages(role)
         assert stats_only.sidebar_groups(role)[0] == ("Home", ["dashboard"])
-    for role in ("Strength Coach", "Athletic Trainer", "Sports Scientist", "Player"):
+    for role in ("Strength Coach", "Athletic Trainer", "Sports Scientist"):
         assert "dashboard" not in stats_only.allowed_pages(role)
+    assert "dashboard" in stats_only.allowed_pages("Player")   # Dec 20 2026: player home

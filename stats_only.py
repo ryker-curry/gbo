@@ -44,6 +44,7 @@ STAFF_PAGES = [
 
 # Player role.
 PLAYER_PAGES = [
+    "dashboard",  # Dec 20 2026: stats-only player home (last outing, season vs D2, next game, recent work)
     "how_to_read",
     "player_profile", "player_game_stats",
     "pitcher_profile", "hitter_profile",
@@ -65,7 +66,8 @@ STAFF_SIDEBAR = [
     ("Help", ["research_project", "how_to_read"]),
 ]
 PLAYER_SIDEBAR = [
-    # Dec 2026, Ryker: players land on My Profile; Scouting Reports get their own spot.
+    # Dec 20 2026, Ryker: players land on their Home dashboard (was My Profile).
+    ("Home", ["dashboard"]),
     ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "bp_score"]),
     ("Games", ["pitcher_game_report", "pitcher_meeting_report", "hitter_game_report",
                "hitter_meeting_report", "weekly_report", "player_bullpens", "player_video"]),

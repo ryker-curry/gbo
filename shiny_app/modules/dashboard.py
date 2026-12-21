@@ -95,6 +95,9 @@ from analytics import coach_dashboard
 import coach_dashboard_display
 import admin_dashboard_display
 import sports_science_dashboard_display
+import player_dashboard_display
+import stats_only
+from analytics import player_dashboard as player_dash
 import deep_link
 import ui_helpers
 import team_overview
@@ -139,6 +142,22 @@ def dashboard_server(input, output, session, app_state):
         # Dec 20 2026, Ryker: Administrator can preview other roles' new
         # dashboards (Sports Scientist is hidden from its own role while
         # stats-only mode is on).
+        # Dec 20 2026, Ryker: a two-way player picks Pitching / Hitting.
+        if role_name == "Player":
+            db = get_session()
+            try:
+                me = db.query(User).filter(User.user_id == app_state.user_id()).first()
+                p = db.query(Player).filter(Player.player_id == me.player_id).first() if me and me.player_id else None
+                avail = player_dash.sides(db, p) if p else []
+            finally:
+                db.close()
+            if len(avail) < 2:
+                return None
+            return ui.div(
+                ui.input_radio_buttons("player_side", None, {"pitching": "Pitching", "hitting": "Hitting"},
+                                       selected="pitching", inline=True),
+                class_="mb-2",
+            )
         if role_name == "Administrator":
             return ui.div(
                 ui.input_select("dash_view", "View", {"admin": "Admin dashboard",
@@ -220,7 +239,8 @@ def dashboard_server(input, output, session, app_state):
         try:
             allowed = today_box.allowed_titles(role_name, specialty, app_state.is_pitcher())
             if role_name == "Player":
-                return _player_dashboard_ui(db, current_user_id, mode, allowed)
+                side = input.player_side() if "player_side" in input else None
+                return _player_dashboard_ui(db, current_user_id, mode, allowed, ns=session.ns, side=side)
 
             # Dec 20 2026, Ryker: Administrator gets platform health only --
             # deployed version, data freshness, data quality queue
@@ -422,7 +442,7 @@ def _staff_header_ui(db, current_user_id, first_name, last_name, role_name):
 # PLAYER -- profile header, score rings, "Today"
 # =============================================================================
 
-def _player_dashboard_ui(db, current_user_id, mode, allowed=None):
+def _player_dashboard_ui(db, current_user_id, mode, allowed=None, ns=None, side=None):
     me = db.query(User).filter(User.user_id == current_user_id).first()
     if me is None or me.player_id is None:
         return ui.p(
@@ -437,6 +457,17 @@ def _player_dashboard_ui(db, current_user_id, mode, allowed=None):
         .first()
     )
     sections = [ui_helpers.render_player_profile_header(my_player)]
+
+    # Dec 20 2026, Ryker: stats first -- last outing, season vs D2, next game,
+    # recent work (player_dashboard_display.py). With stats-only mode on
+    # that's the whole page; when it's off, the development sections below
+    # (Today box, testing rings, Movement Flag, today's schedule) follow.
+    if ns is not None:
+        sections.append(player_dashboard_display.build(db, my_player, ns, side))
+    if stats_only.applies("Player"):
+        return ui.div(*sections)
+    sections.append(ui.div(ui_helpers.section_title("Development"), style="margin-top:20px;"))
+
     # Oct 2026 (Part 2): "Today" box -- my arm, my last game, my goals,
     # my weekly report (analytics/today.py).
     try:

@@ -43,11 +43,9 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
     home_pages = [NavPage("dashboard", "Dashboard", "house"),
                   # Oct 2026 (Part 2): plain-English guide to every page.
                   NavPage("how_to_read", "How to Read GBO", "book")]
-    if role_name == "Player":
-        # Dec 2026, Ryker: players land on My Profile -- no player Dashboard
-        # (its header + testing live on the profile now, and the "today"
-        # list isn't used: no workouts / throwing in GBO for now).
-        home_pages = home_pages[1:]
+    # Dec 20 2026, Ryker: players get a Dashboard again (stats home: last
+    # outing, season vs D2, next game, recent work) and land on it. (It was
+    # dropped earlier in Dec 2026, when players landed on My Profile.)
     sections = [NavSection("Dashboard", home_pages)]
 
     if role_name in ("Administrator", "Head Coach", "Coach", "Strength Coach", "Athletic Trainer", "Sports Scientist", "Data Analyst"):
@@ -252,8 +250,9 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
             my_dev_pages.append(NavPage("hitter_meeting_report", "Hitter Report", "printer"))
             my_dev_pages.append(NavPage("exit_report", "My Exit Report", "clipboard-check"))
             my_dev_pages.append(NavPage("weekly_report", "My Weekly Report", "calendar-week"))
-            # Oct 2026: published advance scouting reports, read-only.
-            my_dev_pages.append(NavPage("advance_scouting", "Scouting Reports", "binoculars"))
+        # Published advance scouting reports, read-only (Oct 2026: hitters;
+        # Dec 20 2026, Ryker: pitchers too -- they see the opposing hitters).
+        my_dev_pages.append(NavPage("advance_scouting", "Scouting Reports", "binoculars"))
         # Leaderboards (Oct 2026, Ryker: "hitting leaderboards only
         # viewable for hitters login and all coaches ... pitching
         # leaderboard only accessible for pitcher and all coaches") --
@@ -342,6 +341,7 @@ MORE_TOOLS = "More tools"
 # open on My Profile. Scouting Reports get their own spot. Anything a
 # player can open that isn't listed lands in "More tools".
 PLAYER_SIDEBAR = [
+    ("Home", ["dashboard"]),   # Dec 20 2026: players land on their dashboard
     ("Me", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "player_stats",
             "player_development", "player_video", "player_bullpens", "player_schedule"]),
     ("Games", ["pitcher_game_report", "hitter_game_report", "pitcher_meeting_report", "hitter_meeting_report",

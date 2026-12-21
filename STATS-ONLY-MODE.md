@@ -23,7 +23,7 @@ A page missing from the nav is never rendered, so this is the access gate too.
 
 **Staff keep:** Season Stats, Pitching/Hitting Leaderboards, Roster, Player Profile, Pitcher Deep Dive, Hitter Profile, Arsenal Comparison, Team Game Report, Pitcher/Hitter Game Breakdown, Pitcher/Hitter Report, Weekly Reports, Bullpen Dashboard, Advance Scouting, Pitch Calling Cards, Scoring Chances, Running Game, Research Project, How to Read. They only keep pages their role already had, so Strength Coach / AT end up with Roster, Player Profile, How to Read.
 
-**Players keep:** My Stats, My Pitcher Deep Dive / My Hitter Profile, My Profile, My Game Breakdown, Pitcher/Hitter Report, My Weekly Report, My Bullpens, My Video, Scouting Reports (hitters), their leaderboard, How to Read.
+**Players keep:** Dashboard (their Home, Dec 20 2026), My Stats, My Pitcher Deep Dive / My Hitter Profile, My Profile, My Game Breakdown, Pitcher/Hitter Report, My Weekly Report, My Bullpens, My Video, Scouting Reports (hitters), their leaderboard, How to Read.
 
 **Hidden from everyone but Administrator:**
 - Dashboard, except Head Coach and Coach (see below)
@@ -36,7 +36,7 @@ A page missing from the nav is never rendered, so this is the access gate too.
 ### Sidebar and landing page
 - Staff sidebar: Stats / Players / Games / Scouting / Help (`stats_only.STAFF_SIDEBAR`). Lands on Season Stats.
 - Head Coach and Coach: Home (Coach Dashboard) on top of that, and they land on it (`stats_only.COACH_HOME`). The Coach Dashboard is stats only: next game + opponent's 2026 D2 line, team snapshot with D2 plus stats, who's hot / cold (Dec 17, 2026).
-- Player sidebar: My Stats / Games / Leaderboards / Help (`stats_only.PLAYER_SIDEBAR`). Lands on My Stats.
+- Player sidebar: Home / My Stats / Games / Scouting / Leaderboards / Help (`stats_only.PLAYER_SIDEBAR`). Lands on Home, the player dashboard (Dec 20 2026): last outing or last game, season line with D2 percentiles and last-5 trend, next game with scouting report status, recent bullpens or BP, video and weekly report. Two-way players get a Pitching / Hitting toggle.
 
 ### Inside pages
 | Page | Change |
@@ -54,7 +54,7 @@ A page missing from the nav is never rendered, so this is the access gate too.
 ## Eventually (when the Player Development Model is complete)
 
 1. **Turn it off:** set `GBO_STATS_ONLY=off` on Posit Connect and redeploy. Every page, tab, column and section above comes back unchanged.
-2. **Dashboard redesign:** the coach Dashboard is done (Dec 17, 2026: `analytics/coach_dashboard.py`, `shiny_app/coach_dashboard_display.py`). Administrator has its own Admin dashboard (Dec 20, 2026: deployed version, data freshness, data quality queue; it isn't affected by stats-only mode). The Sports Scientist dashboard is built (Dec 20, 2026: testing coverage, decline watch, readiness and workload, research data status; `analytics/sports_science_dashboard.py`, `shiny_app/sports_science_dashboard_display.py`). Sports Scientists see it once the mode is off, and Admin can preview it now from the View picker. Still to decide: the other staff roles' and the player Dashboard.
+2. **Dashboard redesign:** the coach Dashboard is done (Dec 17, 2026: `analytics/coach_dashboard.py`, `shiny_app/coach_dashboard_display.py`). Administrator has its own Admin dashboard (Dec 20, 2026: deployed version, data freshness, data quality queue; it isn't affected by stats-only mode). The Sports Scientist dashboard is built (Dec 20, 2026: testing coverage, decline watch, readiness and workload, research data status; `analytics/sports_science_dashboard.py`, `shiny_app/sports_science_dashboard_display.py`). Sports Scientists see it once the mode is off, and Admin can preview it now from the View picker. The player Dashboard is built (Dec 20, 2026: `analytics/player_dashboard.py`, `shiny_app/player_dashboard_display.py`). With the mode off, the old development sections (Today box, testing rings, Movement Flag, today's schedule) show under the stats. Still to decide: the other staff roles' dashboards.
 3. **Bring back development content as the model lands:** Player Profile goes back to development first (hero card, Assessments / Mobility / VALD / Development tabs), and Roster gets its flag and test columns back. Overall scores (Power Score, Rotational score, etc.) are planned to return once they're tuned outside GBO first.
 4. **Decide before turning off:** whether Strength Coach / AT should get stats pages; whether weekly report emails should match the app.
 5. **When it's no longer needed:** delete `stats_only.py` and the `stats_only` checks in `nav.py`, `modules/player_profile.py`, `modules/roster.py`, `modules/research_project.py`, `modules/weekly_report.py` and `modules/how_to_read.py` (search the repo for `stats_only`).
@@ -62,4 +62,4 @@ A page missing from the nav is never rendered, so this is the access gate too.
 ## Change log
 - **Dec 6, 2026:** Stats-only mode added (this file).
 - **Dec 17, 2026:** Head Coach and Coach get the new Coach Dashboard and land on it.
-- **Dec 20, 2026:** Admin dashboard and Sports Scientist dashboard (preview-only for Admin until the mode is off).
+- **Dec 20, 2026:** Admin dashboard and Sports Scientist dashboard (preview-only for Admin until the mode is off). Player dashboard; players land on it in both modes.

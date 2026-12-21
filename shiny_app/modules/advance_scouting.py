@@ -6,8 +6,10 @@ for the layout.
 Staff: pick an opponent, open or create a report for a series, set each
 of their pitchers' expected role, write scouting notes per pitcher
 (saved on the opponent's roster so they carry over), edit the auto-
-drafted series plan, and publish. Players (hitters): read-only list of
-published reports.
+drafted series plan, and publish. Players: read-only list of published
+reports -- hitters see the opposing pitchers (the report), pitchers see the
+opposing hitters (hitter breakdown), two-way players pick either
+(Dec 20 2026, Ryker).
 """
 
 from datetime import date
@@ -79,16 +81,42 @@ def advance_scouting_server(input, output, session, app_state):
     VIEWS = {"report": "Report", "hitters": "Hitter breakdown", "card": "Dugout card", "check": "Post-series check",
              "self": "Self-scout", "psu_hitters": "Our hitters"}
 
+    # Dec 20 2026, Ryker: what a player may open -- hitting side = the report
+    # (their pitchers), pitching side = the hitter breakdown (their hitters).
+    PLAYER_VIEWS = {"pitching": ("hitters", "Their hitters"), "hitting": ("report", "Their pitchers")}
+
+    @reactive.calc
+    def _player_views():
+        if _role() != "Player":
+            return {}
+        from models import User
+        from analytics import player_dashboard as pdash
+        db = get_session()
+        try:
+            me = db.query(User).filter(User.user_id == app_state.user_id()).first()
+            p = db.query(Player).filter(Player.player_id == me.player_id).first() if me and me.player_id else None
+            sides = pdash.sides(db, p) if p else ["hitting"]
+        finally:
+            db.close()
+        return dict(PLAYER_VIEWS[s] for s in sides)
+
     def _view():
         if not _staff():
-            return "report"
+            pv = _player_views()
+            if not pv:
+                return "report"
+            v = input.adv_view() if "adv_view" in input else None
+            return v if v in pv else next(iter(pv))
         return input.adv_view() if "adv_view" in input else "report"
 
     @render.ui
     def view_picker():
         # Oct 2026: dugout card, post-series check and self-scout are staff views.
         if not _staff():
-            return None
+            pv = _player_views()
+            if len(pv) < 2:
+                return None
+            return ui.input_radio_buttons("adv_view", None, pv, selected=next(iter(pv)), inline=True)
         return ui.input_radio_buttons("adv_view", None, VIEWS, selected="report", inline=True)
 
     @render.ui
@@ -214,7 +242,7 @@ def advance_scouting_server(input, output, session, app_state):
                 ui.layout_columns(
                     ui.input_text("adv_title", "Title", value=rep_row.title),
                     ui.input_date("adv_date", "Series starts", value=rep_row.series_date),
-                    ui.input_switch("adv_published", "Published (hitters can see it)", value=bool(rep_row.published)),
+                    ui.input_switch("adv_published", "Published (players can see it)", value=bool(rep_row.published)),
                     col_widths=[6, 3, 3],
                 ),
                 ui.p(ui.strong("Their pitchers"), class_="mb-1 mt-2"),
@@ -300,7 +328,7 @@ def advance_scouting_server(input, output, session, app_state):
             r.published = bool(input.adv_published())
             db.commit()
             selected_report.set(r.report_id)
-            ui.notification_show("Saved." + (" Hitters can see it." if r.published else " (Draft -- not visible to hitters.)"),
+            ui.notification_show("Saved." + (" Players can see it." if r.published else " (Draft -- not visible to players.)"),
                                  type="message", duration=5)
         except Exception as e:
             db.rollback()
@@ -364,14 +392,16 @@ def advance_scouting_server(input, output, session, app_state):
                 return None
             lines = r.lines or {}
             if view == "check":
+                if not _staff():
+                    return None
                 html = render_series_check(adv.series_check(db, r.opponent_team_id, r.series_date, lines))
                 return ui.div(ui.HTML(html), style="padding:8px 0 24px;overflow-x:auto;")
             if view == "hitters":
-                if not _staff():
+                if not _staff() and "hitters" not in _player_views():
                     return None
                 shown = adv.build_hitters(db, r.opponent_team_id, lines)
                 data = hitter_scouting.build(db, r.opponent_team_id, {h["id"]: h["line"] for h in shown}, r.series_date,
-                                             expected=True)
+                                             expected=_staff())
                 if not data["hitters"]:
                     return ui_helpers.empty_state("No pitches charted against their hitters yet.")
                 try:
