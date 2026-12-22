@@ -383,7 +383,10 @@ from models import (
     OpponentTeam, OpponentPlayer, Season, PitchingChange, PlayerPitchArsenal, OpponentLineupSlot,
     LineupSubstitution, GameRunnerEvent, GameForcedHalfInningEnd, GamePlayRunScorer,
     RapsodoPitch, GameVideoClip, OpponentLineupSubstitution, OpponentLineupRestart,
+    DefensivePositionSwitch,
 )
+import defense_positions
+import pitch_anchors
 from game_stats import (
     get_pitching_pitches, get_batting_pitches, compute_pitching_line, compute_batting_line,
     get_pitches_thrown_to_opponent_batter, compute_pitch_type_breakdown,
@@ -580,7 +583,7 @@ def _their_current_pitcher(db, game, pitches):
 
 
 def get_current_pitcher_id(game):
-    changes = sorted(game.pitching_changes, key=lambda c: c.pitch_sequence_at_entry)
+    changes = sorted(game.pitching_changes, key=lambda c: (c.pitch_sequence_at_entry, c.created_at or datetime.min))
     if changes:
         return changes[-1].player_id
     return game.starting_pitcher_id
@@ -610,7 +613,7 @@ def get_current_slot_occupant_id(slot):
     LineupSubstitution for that slot says entered, falling back to the
     slot's original starter (GameLineupSlot.player_id) if no
     substitution has happened yet."""
-    subs = sorted(slot.substitutions, key=lambda s: s.pitch_sequence_at_entry)
+    subs = sorted(slot.substitutions, key=lambda s: (s.pitch_sequence_at_entry, getattr(s, "created_at", None) or datetime.min))
     if subs:
         return subs[-1].player_id
     return slot.player_id
@@ -625,11 +628,35 @@ def get_current_slot_position_id(slot):
     substitution history newest-first for the first non-NULL
     new_position_id, falling all the way back to the slot's original
     starting_position_id if none was ever set."""
-    subs = sorted(slot.substitutions, key=lambda s: s.pitch_sequence_at_entry, reverse=True)
-    for s in subs:
-        if s.new_position_id is not None:
-            return s.new_position_id
-    return slot.starting_position_id
+    # Dec 21 2026: also counts DefensivePositionSwitch rows (a player moving
+    # positions with no sub), in the order everything happened.
+    return defense_positions.slot_state_at(slot)[1]
+
+
+def get_current_opp_slot_position_id(slot):
+    """Dec 21 2026: the opponent spot's current defensive position."""
+    return defense_positions.slot_state_at(slot)[1]
+
+
+def fielding_defense_problem(db, game, state, squad_a_slots, squad_b_slots, opponent_lineup_slots, pitch_sequence):
+    """Dec 21 2026 (Ryker): why the team in the field doesn't have all eight
+    field positions filled for the pitch about to be recorded, or None.
+    Three-squad intrasquads aren't checked (the fielding squad isn't fixed)."""
+    if game.uses_three_squad_intrasquad:
+        return None
+    names = {pos.position_id: pos.position_name for pos in db.query(Position).all()}
+    if game.is_intrasquad:
+        squad = "B" if state["is_our_batting"] else "A"
+        slots, label = (squad_b_slots if squad == "B" else squad_a_slots), _squad_display(game, squad)
+    elif state["is_our_batting"]:
+        slots = opponent_lineup_slots
+        label = game.opponent_team.team_name if game.opponent_team else (game.opponent_name or "The opponent")
+    else:
+        slots, label = squad_a_slots, "Pitt State"
+    if not slots:
+        return (f"{label} has no lineup saved, so GBO doesn't know who's in the field. "
+                "Save their lineup with positions on Lineup & Setup.")
+    return defense_positions.problem_text(defense_positions.defense_at(slots, names, pitch_sequence), label)
 
 
 def _currently_occupied_player_ids(game, squad):
@@ -1648,6 +1675,7 @@ def _insert_missed_pitch_at(db, game_id, anchor_seq, field_values):
     _shift_anchors(LineupSubstitution, LineupSubstitution.pitch_sequence_at_entry, "a lineup substitution")
     _shift_anchors(OpponentLineupSubstitution, OpponentLineupSubstitution.pitch_sequence_at_entry, "an opponent substitution")
     _shift_anchors(OpponentLineupRestart, OpponentLineupRestart.pitch_sequence_at_entry, "an opponent lineup restart")
+    _shift_anchors(DefensivePositionSwitch, DefensivePositionSwitch.pitch_sequence_at_entry, "a position switch")
     db.flush()
 
     new_pitch = GamePitch(game_id=game_id, pitch_sequence=anchor_seq + 1, **field_values)
@@ -2085,6 +2113,7 @@ def game_tracking_server(input, output, session, app_state):
                 # rows, each repeating the whole game row.
                 selectinload(Game.pitching_changes), selectinload(Game.runner_events),
                 selectinload(Game.forced_half_inning_ends), selectinload(Game.opponent_lineup_restarts),
+                selectinload(Game.position_switches),
             )
             .filter(Game.game_id == game_id)
             .first()
@@ -2095,12 +2124,12 @@ def game_tracking_server(input, output, session, app_state):
         runner_events = sorted(game.runner_events, key=lambda e: (e.pitch_sequence_after, e.created_at))
         forced_ends = sorted(game.forced_half_inning_ends, key=lambda e: e.pitch_sequence_after)
         squad_a_slots = (
-            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions))
+            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions), selectinload(GameLineupSlot.position_switches))
             .filter(GameLineupSlot.game_id == game_id, GameLineupSlot.squad == "A")
             .order_by(GameLineupSlot.batting_order).all()
         )
         squad_b_slots = (
-            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions))
+            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions), selectinload(GameLineupSlot.position_switches))
             .filter(GameLineupSlot.game_id == game_id, GameLineupSlot.squad == "B")
             .order_by(GameLineupSlot.batting_order).all()
         )
@@ -2110,13 +2139,13 @@ def game_tracking_server(input, output, session, app_state):
         # every other game, same as squad_a_slots/squad_b_slots are empty
         # lists (not None) when no lineup has been saved yet.
         squad_c_slots = (
-            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions))
+            db.query(GameLineupSlot).options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions), selectinload(GameLineupSlot.position_switches))
             .filter(GameLineupSlot.game_id == game_id, GameLineupSlot.squad == "C")
             .order_by(GameLineupSlot.batting_order).all()
         )
         opponent_lineup_slots = (
             db.query(OpponentLineupSlot).options(joinedload(OpponentLineupSlot.opponent_player),
-                                                 selectinload(OpponentLineupSlot.substitutions))
+                                                 selectinload(OpponentLineupSlot.substitutions), selectinload(OpponentLineupSlot.position_switches))
             .filter(OpponentLineupSlot.game_id == game_id)
             .order_by(OpponentLineupSlot.batting_order).all()
         )
@@ -2582,7 +2611,93 @@ def game_tracking_server(input, output, session, app_state):
             ui.hr(),
             ui.output_ui("opponent_lineup_setup_picker"),
             ui.output_ui("opponent_lineup_display"),
+            ui.output_ui("position_check_body"),
         )
+
+    # Dec 21 2026 (Ryker): after the game, compare GBO's positions with the box score.
+    _position_check_result = reactive.Value(None)  # (game_id, [lines]) or None
+    _position_check_url = reactive.Value("")
+
+    @render.ui
+    def position_check_body():
+        _refresh_tick()
+        if not _access_ok() or not _can_edit():
+            return None
+        game_id = _active_game_id()
+        if game_id is None:
+            return None
+        db = get_session()
+        try:
+            game = db.query(Game).filter(Game.game_id == game_id).first()
+            if game is None or game.is_intrasquad:
+                return None
+        finally:
+            db.close()
+        children = [
+            ui.hr(),
+            ui.h5("Check positions against the box score", class_="gbo-section-title"),
+            ui.p("After the game, paste the box score link from pittstategorillas.com. GBO lists every player whose "
+                 "positions don't match what was tracked (both teams; pinch hitters, pinch runners, DH and pitchers are skipped).",
+                 class_="text-muted small"),
+            ui.input_text("position_check_url", None, value=_position_check_url.get(), placeholder="https://pittstategorillas.com/sports/baseball/stats/2027/.../boxscore/...", width="100%"),
+            ui.input_action_button("position_check_btn", "Check positions", class_="btn-sm btn-primary"),
+        ]
+        res = _position_check_result.get()
+        if res and res[0] == game_id:
+            lines = res[1]
+            if not lines:
+                children.append(ui.p("Every position matches the box score.", class_="text-success mt-2"))
+            else:
+                children.append(ui.tags.ul(*[ui.tags.li(x) for x in lines], class_="mt-2 small"))
+        return ui.div(*children)
+
+    @reactive.effect
+    @reactive.event(input.position_check_btn)
+    def _run_position_check():
+        from analytics import position_check as pc
+        game_id = _active_game_id()
+        url = (input.position_check_url() or "").strip() if "position_check_url" in input else ""
+        if game_id is None or not url:
+            ui.notification_show("Paste the box score link first.", type="error", duration=8)
+            return
+        _position_check_url.set(url)
+        try:
+            tables = pc.parse_lineups(pc.fetch(url))
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            ui.notification_show("Couldn't open that box score. Check the link and try again.", type="error", duration=10)
+            return
+        psu = next((t for t in tables if "pittsburg" in t["team"].lower()), None)
+        opp = next((t for t in tables if t is not psu), None)
+        if psu is None or opp is None:
+            ui.notification_show("That page doesn't look like a Pitt State box score.", type="error", duration=10)
+            return
+        db = get_session()
+        try:
+            ctx = _load_tracking_context(db, game_id)
+            if ctx is None:
+                return
+            game, pitches, squad_a_slots, _b, opponent_lineup_slots, _state, _c = ctx
+            names = {pos.position_id: pos.position_name for pos in db.query(Position).all()}
+            our_ids = {sl.player_id for sl in squad_a_slots} | {sb.player_id for sl in squad_a_slots for sb in sl.substitutions}
+            our_people = {pl.player_id: (pl.first_name, pl.last_name) for pl in db.query(Player).filter(Player.player_id.in_(our_ids)).all()} if our_ids else {}
+            opp_ids = {sl.opponent_player_id for sl in opponent_lineup_slots} | {sb.opponent_player_id for sl in opponent_lineup_slots for sb in sl.substitutions}
+            opp_people = {}
+            for op in (db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id.in_(opp_ids)).all() if opp_ids else []):
+                parts = (op.player_name or "").replace(",", " ").split()
+                if "," in (op.player_name or ""):
+                    opp_people[op.opponent_player_id] = (parts[-1] if len(parts) > 1 else "", parts[0] if parts else "")
+                else:
+                    opp_people[op.opponent_player_id] = (parts[0] if len(parts) > 1 else "", parts[-1] if parts else "")
+            opp_label = game.opponent_team.team_name if game.opponent_team else (game.opponent_name or "Opponent")
+            psu_field = [pt.pitch_sequence for pt in pitches if not pt.is_our_team_batting]
+            opp_field = [pt.pitch_sequence for pt in pitches if pt.is_our_team_batting]
+            lines = pc.compare(psu["rows"], pc.gbo_positions_by_player(squad_a_slots, names, psu_field), our_people, "Pitt State")
+            lines += pc.compare(opp["rows"], pc.gbo_positions_by_player(opponent_lineup_slots, names, opp_field), opp_people, opp_label)
+            _position_check_result.set((game_id, lines))
+        finally:
+            db.close()
 
     def _register_squad_lineup(squad, prefix):
         # squad: 'A' / 'B' / 'C'. 'C' is only ever registered for games
@@ -2800,7 +2915,7 @@ def game_tracking_server(input, output, session, app_state):
                     return None
                 slots = (
                     db.query(GameLineupSlot)
-                    .options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions))
+                    .options(joinedload(GameLineupSlot.player), joinedload(GameLineupSlot.substitutions), selectinload(GameLineupSlot.position_switches))
                     .filter(GameLineupSlot.game_id == game_id, GameLineupSlot.squad == squad)
                     .order_by(GameLineupSlot.batting_order).all()
                 )
@@ -3225,7 +3340,13 @@ def game_tracking_server(input, output, session, app_state):
                     game.squad_c_starting_pitcher_id = pitcher_id
                 db.commit()
                 label = "lineup" if squad == "A" else f"{_squad_display(game, squad)} lineup"
-                ui.notification_show(f"Saved {label} ({len(picks)} batters).", type="message", duration=8)
+                pos_names = {pos.position_id: pos.position_name for pos in db.query(Position).all()}
+                filled = {pos_names.get(pos_id) for _i, _pl, pos_id in picks}
+                missing = [x for x in defense_positions.FIELD_POSITIONS if x not in filled]
+                msg = f"Saved {label} ({len(picks)} batters)."
+                if missing:
+                    msg += " Still need a player at " + ", ".join(missing) + " -- set it on the lineup form and save again."
+                ui.notification_show(msg, type="message" if not missing else "warning", duration=10)
                 _bump_refresh()
             finally:
                 db.close()
@@ -3256,9 +3377,11 @@ def game_tracking_server(input, output, session, app_state):
             roster_choices.update({str(p.opponent_player_id): p.player_name + (f" (#{p.jersey_number})" if p.jersey_number else "")
                                    + (f" ({p.bats})" if p.bats else "") for p in roster})
             bats_choices = {"": "Bats", "R": "R", "L": "L", "S": "S (switch)"}
+            pos_choices = {"": "Pos"}
+            pos_choices.update({str(pos.position_id): pos.position_name for pos in _game_positions(db)})
 
             rows = [
-                ui.h5(f"Set {opp_label}'s lineup (optional)", class_="gbo-section-title"),
+                ui.h5(f"Set {opp_label}'s lineup (with positions -- needed before the first pitch)", class_="gbo-section-title"),
                 ui.p(
                     "Up to 12 batting order slots (fill 9, or 10-12 for fall games with extra hitters -- the order "
                     "cycles through however many you fill) + starting pitcher. Pick each hitter's hand (R/L/S); it's "
@@ -3280,7 +3403,8 @@ def game_tracking_server(input, output, session, app_state):
                     ui.input_text(f"opp_lineup_new_{i}", None, placeholder="...or type a new name"),
                     ui.input_text(f"opp_lineup_jersey_{i}", None, placeholder="#"),
                     ui.input_select(f"opp_lineup_bats_{i}", None, choices=bats_choices),
-                    col_widths=[1, 4, 3, 2, 2],
+                    ui.input_select(f"opp_lineup_pos_{i}", None, choices=pos_choices),
+                    col_widths=[1, 4, 2, 1, 2, 2],
                 ))
             rows.append(ui.p("Their starting pitcher", class_="fw-bold mt-2 mb-1"))
             rows.append(ui.layout_columns(
@@ -3330,6 +3454,8 @@ def game_tracking_server(input, output, session, app_state):
 
             added = 0
             used_ids = set()
+            field_names = {pos.position_id: pos.position_name for pos in _game_positions(db)}
+            used_field = {}
             for i in range(1, OPP_LINEUP_MAX_SLOTS + 1):
                 existing_raw = input[f"opp_lineup_existing_{i}"]() if f"opp_lineup_existing_{i}" in input else ""
                 new_name_raw = input[f"opp_lineup_new_{i}"]() if f"opp_lineup_new_{i}" in input else ""
@@ -3342,11 +3468,19 @@ def game_tracking_server(input, output, session, app_state):
                         ui.notification_show(f"The same player is in more than one batting order slot (slot {i}). Fix it and save again.", type="error", duration=8)
                         return
                     used_ids.add(resolved)
+                    pos_raw = input[f"opp_lineup_pos_{i}"]() if f"opp_lineup_pos_{i}" in input else ""
+                    pos_id = int(pos_raw) if pos_raw else None
+                    if field_names.get(pos_id) in defense_positions.FIELD_POSITIONS:
+                        if field_names[pos_id] in used_field:
+                            db.rollback()
+                            ui.notification_show(f"{field_names[pos_id]} is picked for slots {used_field[field_names[pos_id]]} and {i}. Fix it and save again.", type="error", duration=8)
+                            return
+                        used_field[field_names[pos_id]] = i
                     if bats_raw in ("R", "L", "S"):
                         op = db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id == resolved).first()
                         if op is not None:
                             op.bats = bats_raw
-                    db.add(OpponentLineupSlot(game_id=game_id, batting_order=i, opponent_player_id=resolved))
+                    db.add(OpponentLineupSlot(game_id=game_id, batting_order=i, opponent_player_id=resolved, starting_position_id=pos_id))
                     added += 1
 
             pitcher_existing = input.opp_pitcher_existing() if "opp_pitcher_existing" in input else ""
@@ -3364,7 +3498,11 @@ def game_tracking_server(input, output, session, app_state):
                         sp.position = "P"
 
             db.commit()
-            ui.notification_show(f"Saved {opp_team.team_name}'s lineup ({added} batters).", type="message", duration=8)
+            missing = [p for p in defense_positions.FIELD_POSITIONS if p not in used_field]
+            msg = f"Saved {opp_team.team_name}'s lineup ({added} batters)."
+            if missing:
+                msg += " Still need a player at " + ", ".join(missing) + " before the first pitch."
+            ui.notification_show(msg, type="message" if not missing else "warning", duration=10)
             _bump_refresh()
         finally:
             db.close()
@@ -3384,7 +3522,7 @@ def game_tracking_server(input, output, session, app_state):
                 return None
             slots = (
                 db.query(OpponentLineupSlot).options(joinedload(OpponentLineupSlot.opponent_player),
-                                                     selectinload(OpponentLineupSlot.substitutions))
+                                                     selectinload(OpponentLineupSlot.substitutions), selectinload(OpponentLineupSlot.position_switches))
                 .filter(OpponentLineupSlot.game_id == game_id).order_by(OpponentLineupSlot.batting_order).all()
             )
             if not slots:
@@ -3393,12 +3531,14 @@ def game_tracking_server(input, output, session, app_state):
             occ_ids = {s.opponent_lineup_slot_id: get_current_opp_slot_occupant_id(s) for s in slots}
             occ = {op.opponent_player_id: op for op in db.query(OpponentPlayer).filter(
                 OpponentPlayer.opponent_player_id.in_([v for v in occ_ids.values() if v])).all()}
+            pos_names = {pos.position_id: pos.position_name for pos in db.query(Position).all()}
             rows = []
             for s in slots:
                 op = occ.get(occ_ids[s.opponent_lineup_slot_id])
                 subbed = occ_ids[s.opponent_lineup_slot_id] != s.opponent_player_id
                 rows.append({"#": s.batting_order,
                              "Player": (op.player_name if op else "—") + (" (sub)" if subbed else ""),
+                             "Pos": pos_names.get(get_current_opp_slot_position_id(s), "—"),
                              "Bats": (op.bats if op and op.bats else "—")})
             children = [ui.h5(f"{game.opponent_team.team_name if game.opponent_team else 'Opponent'}'s lineup", class_="gbo-section-title"), ui_helpers.render_dict_table(rows)]
             if game.opponent_starting_pitcher:
@@ -3461,6 +3601,7 @@ def game_tracking_server(input, output, session, app_state):
                 ui.output_ui("squad_b_lineup_moves"),
                 ui.output_ui("squad_c_lineup_moves"),
                 ui.output_ui("opponent_lineup_moves"),
+                ui.output_ui("defense_status_card"),
                 ui.hr(),
                 ui.output_ui("live_pitch_sequence_display"),
                 ui.hr(),
@@ -3513,6 +3654,7 @@ def game_tracking_server(input, output, session, app_state):
             ui.p("Entering a game from the Coach Chart and Location Tracker: type each pitch's call, tap what happened, "
                  "and write the result like on the chart (6-3, F7, 1B).", class_="text-muted small") if mode == "paper" else None,
             ui.output_ui("step_status"),
+            ui.output_ui("defense_status_card"),
             ui.output_ui("half_inning_review"),
             ui.output_ui("forced_half_inning_end_panel"),
             ui.div(
@@ -4853,6 +4995,13 @@ def game_tracking_server(input, output, session, app_state):
                         ui.input_select(f"{prefix}_add_position_select", "Position (optional)", choices=add_position_choices),
                         ui.input_action_button(f"{prefix}_confirm_add_btn", "Add to lineup", class_="btn-sm btn-primary"),
                     ),
+                    ui.accordion_panel(
+                        f"Move a player to a new position{title_suffix}",
+                        ui.p("For a player already in the game (no sub). For a swap, move both players.", class_="text-muted small"),
+                        ui.input_select(f"{prefix}_switch_slot_select", "Player", choices=slot_choices),
+                        ui.input_select(f"{prefix}_switch_position_select", "New position", choices=add_position_choices),
+                        ui.input_action_button(f"{prefix}_confirm_switch_btn", "Move him", class_="btn-sm btn-primary"),
+                    ),
                     open=False, id=None,
                 )
             finally:
@@ -4923,6 +5072,49 @@ def game_tracking_server(input, output, session, app_state):
             finally:
                 db.close()
 
+        @reactive.effect
+        @reactive.event(input[f"{prefix}_confirm_switch_btn"])
+        def _confirm_switch():
+            game_id = _active_game_id()
+            if game_id is None:
+                return
+            req(f"{prefix}_switch_slot_select" in input)
+            slot_raw = input[f"{prefix}_switch_slot_select"]()
+            pos_raw = input[f"{prefix}_switch_position_select"]() if f"{prefix}_switch_position_select" in input else ""
+            if not slot_raw or not pos_raw:
+                ui.notification_show("Pick the player and his new position.", type="error", duration=8)
+                return
+            db = get_session()
+            try:
+                ctx = _load_tracking_context(db, game_id)
+                if ctx is None:
+                    return
+                game, pitches, _a, _b, _opp, state, _c = ctx
+                slot = (db.query(GameLineupSlot).options(selectinload(GameLineupSlot.substitutions), selectinload(GameLineupSlot.position_switches))
+                        .filter(GameLineupSlot.lineup_slot_id == int(slot_raw), GameLineupSlot.game_id == game_id).first())
+                if slot is None:
+                    return
+                if defense_positions.slot_state_at(slot, len(pitches) + 1)[1] == int(pos_raw):
+                    ui.notification_show("He's already at that position -- nothing changed.", type="warning", duration=6)
+                    return
+                db.add(DefensivePositionSwitch(
+                    game_id=game_id, lineup_slot_id=slot.lineup_slot_id, new_position_id=int(pos_raw),
+                    inning=state["inning"], outs_at_entry=state["outs"], pitch_sequence_at_entry=len(pitches),
+                    created_by_user_id=app_state.user_id(),
+                ))
+                db.commit()
+                pos = db.query(Position).filter(Position.position_id == int(pos_raw)).first()
+                ui.notification_show(f"#{slot.batting_order} is now at {pos.position_name if pos else 'the new position'}.", type="message", duration=8)
+                _bump_pa()
+                _bump_refresh()
+            except Exception:
+                db.rollback()
+                import traceback
+                traceback.print_exc()
+                ui.notification_show("Couldn't save that position change -- nothing was saved.", type="error", duration=10)
+            finally:
+                db.close()
+
     _register_lineup_moves("A", "squad_a_lineup")
     _register_lineup_moves("B", "squad_b_lineup")
     _register_lineup_moves("C", "squad_c_lineup")
@@ -4942,6 +5134,10 @@ def game_tracking_server(input, output, session, app_state):
     OPP_NEW_LINEUP_ROWS_EXTRA = 2
 
     OPP_BATS_CHOICES = {"R": "R", "L": "L", "S": "Switch"}
+
+    def _game_positions(db):
+        """Specific game positions only (no INF/OF profile groupings)."""
+        return db.query(Position).filter(Position.position_name.notin_(["INF", "OF"])).order_by(Position.display_order).all()
 
     def _resolve_opp_batter(db, game, raw_select, raw_name, bats=None):
         """Opponent player id from a roster pick or a typed new name (added
@@ -4977,13 +5173,18 @@ def game_tracking_server(input, output, session, app_state):
             game = db.query(Game).options(joinedload(Game.opponent_team)).filter(Game.game_id == game_id).first()
             if game is None or game.status != "In Progress" or game.is_intrasquad or not game.opponent_team_id:
                 return None
-            slots = (db.query(OpponentLineupSlot).options(selectinload(OpponentLineupSlot.substitutions))
+            slots = (db.query(OpponentLineupSlot).options(selectinload(OpponentLineupSlot.substitutions), selectinload(OpponentLineupSlot.position_switches))
                      .filter(OpponentLineupSlot.game_id == game_id).order_by(OpponentLineupSlot.batting_order).all())
             team = game.opponent_team.team_name if game.opponent_team else "Opponent"
             roster = (db.query(OpponentPlayer).filter(OpponentPlayer.team_id == game.opponent_team_id)
                       .order_by(OpponentPlayer.player_name).all())
             names = {op.opponent_player_id: op.player_name + (f" #{op.jersey_number}" if op.jersey_number else "") for op in roster}
             occupants = {s.opponent_lineup_slot_id: get_current_opp_slot_occupant_id(s) for s in slots}
+            game_positions = _game_positions(db)
+            same_pos_choices = {"": "Same position as before"}
+            same_pos_choices.update({str(pos.position_id): pos.position_name for pos in game_positions})
+            pick_pos_choices = {"": "-- Position --"}
+            pick_pos_choices.update({str(pos.position_id): pos.position_name for pos in game_positions})
 
             panels = []
             if slots:
@@ -4998,7 +5199,15 @@ def game_tracking_server(input, output, session, app_state):
                     ui.input_select("opp_sub_player_select", "Incoming player", choices=incoming),
                     ui.input_text("opp_sub_new_name", None, placeholder="...or new player's name (adds him to their roster)"),
                     ui.input_radio_buttons("opp_sub_new_bats", "New player bats", choices=OPP_BATS_CHOICES, selected="R", inline=True),
+                    ui.input_select("opp_sub_position_select", "Position", choices=same_pos_choices),
                     ui.input_action_button("opp_confirm_sub_btn", "Confirm substitution", class_="btn-sm btn-primary"),
+                ))
+                panels.append(ui.accordion_panel(
+                    f"Move a {team} player to a new position",
+                    ui.p("For a player already in the game (no sub). For a swap, move both players.", class_="text-muted small"),
+                    ui.input_select("opp_switch_slot_select", "Player", choices=slot_choices),
+                    ui.input_select("opp_switch_position_select", "New position", choices=pick_pos_choices),
+                    ui.input_action_button("opp_confirm_switch_btn", "Move him", class_="btn-sm btn-primary"),
                 ))
 
             n_rows = max([9] + [s.batting_order for s in slots]) + OPP_NEW_LINEUP_ROWS_EXTRA
@@ -5014,6 +5223,7 @@ def game_tracking_server(input, output, session, app_state):
                                     selected=str(cur) if cur else ""),
                     ui.input_text(f"opp_nl_name_{order}", None, placeholder="...or new name"),
                     ui.input_radio_buttons(f"opp_nl_bats_{order}", "New player bats", choices=OPP_BATS_CHOICES, selected="R", inline=True),
+                    ui.input_select(f"opp_nl_pos_{order}", "Position", choices=same_pos_choices),
                     class_="mb-2",
                 ))
             panels.append(ui.accordion_panel(
@@ -5054,10 +5264,12 @@ def game_tracking_server(input, output, session, app_state):
             if new_id == get_current_opp_slot_occupant_id(slot):
                 ui.notification_show("He's already in that spot -- nothing changed.", type="warning", duration=6)
                 return
+            sub_pos_raw = input.opp_sub_position_select() if "opp_sub_position_select" in input else ""
             db.add(OpponentLineupSubstitution(
                 game_id=game_id, opponent_lineup_slot_id=slot.opponent_lineup_slot_id, opponent_player_id=new_id,
                 inning=state["inning"], outs_at_entry=state["outs"], pitch_sequence_at_entry=len(pitches),
                 created_by_user_id=app_state.user_id(),
+                new_position_id=int(sub_pos_raw) if sub_pos_raw else None,
             ))
             db.commit()
             op = db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id == new_id).first()
@@ -5089,7 +5301,11 @@ def game_tracking_server(input, output, session, app_state):
             by_order = {s.batting_order: s for s in opponent_lineup_slots}
             n_rows = max([9] + list(by_order)) + OPP_NEW_LINEUP_ROWS_EXTRA
             picks = {}
+            pos_picks = {}
             for order in range(1, n_rows + 1):
+                pos_raw = input[f"opp_nl_pos_{order}"]() if f"opp_nl_pos_{order}" in input else ""
+                if pos_raw:
+                    pos_picks[order] = int(pos_raw)
                 sel = input[f"opp_nl_select_{order}"]() if f"opp_nl_select_{order}" in input else ""
                 name = input[f"opp_nl_name_{order}"]() if f"opp_nl_name_{order}" in input else ""
                 bats = input[f"opp_nl_bats_{order}"]() if f"opp_nl_bats_{order}" in input else None
@@ -5105,12 +5321,21 @@ def game_tracking_server(input, output, session, app_state):
             changed = 0
             for order, pid in sorted(picks.items()):
                 slot = by_order.get(order)
+                new_pos = pos_picks.get(order)
                 if slot is None:
-                    db.add(OpponentLineupSlot(game_id=game_id, batting_order=order, opponent_player_id=pid))
+                    db.add(OpponentLineupSlot(game_id=game_id, batting_order=order, opponent_player_id=pid, starting_position_id=new_pos))
                     changed += 1
                 elif get_current_opp_slot_occupant_id(slot) != pid:
                     db.add(OpponentLineupSubstitution(
                         game_id=game_id, opponent_lineup_slot_id=slot.opponent_lineup_slot_id, opponent_player_id=pid,
+                        inning=state["inning"], outs_at_entry=state["outs"], pitch_sequence_at_entry=anchor,
+                        created_by_user_id=app_state.user_id(), new_position_id=new_pos,
+                    ))
+                    changed += 1
+                elif new_pos is not None and get_current_opp_slot_position_id(slot) != new_pos:
+                    # Dec 21 2026: same player, new position -- a position switch.
+                    db.add(DefensivePositionSwitch(
+                        game_id=game_id, opponent_lineup_slot_id=slot.opponent_lineup_slot_id, new_position_id=new_pos,
                         inning=state["inning"], outs_at_entry=state["outs"], pitch_sequence_at_entry=anchor,
                         created_by_user_id=app_state.user_id(),
                     ))
@@ -5135,6 +5360,142 @@ def game_tracking_server(input, output, session, app_state):
             import traceback
             traceback.print_exc()
             ui.notification_show("Couldn't save their new lineup -- nothing was saved.", type="error", duration=10)
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.opp_confirm_switch_btn)
+    def _opp_confirm_switch():
+        """Dec 21 2026: an opponent player already in the game moves positions (no sub)."""
+        game_id = _active_game_id()
+        if game_id is None:
+            return
+        req("opp_switch_slot_select" in input)
+        slot_raw = input.opp_switch_slot_select()
+        pos_raw = input.opp_switch_position_select() if "opp_switch_position_select" in input else ""
+        if not slot_raw or not pos_raw:
+            ui.notification_show("Pick the player and his new position.", type="error", duration=8)
+            return
+        db = get_session()
+        try:
+            ctx = _load_tracking_context(db, game_id)
+            if ctx is None:
+                return
+            game, pitches, _a, _b, opponent_lineup_slots, state, _c = ctx
+            slot = next((s for s in opponent_lineup_slots if str(s.opponent_lineup_slot_id) == str(slot_raw)), None)
+            if slot is None:
+                return
+            if defense_positions.slot_state_at(slot, len(pitches) + 1)[1] == int(pos_raw):
+                ui.notification_show("He's already at that position -- nothing changed.", type="warning", duration=6)
+                return
+            db.add(DefensivePositionSwitch(
+                game_id=game_id, opponent_lineup_slot_id=slot.opponent_lineup_slot_id, new_position_id=int(pos_raw),
+                inning=state["inning"], outs_at_entry=state["outs"], pitch_sequence_at_entry=len(pitches),
+                created_by_user_id=app_state.user_id(),
+            ))
+            db.commit()
+            pos = db.query(Position).filter(Position.position_id == int(pos_raw)).first()
+            ui.notification_show(f"Their #{slot.batting_order} is now at {pos.position_name if pos else 'the new position'}.", type="message", duration=8)
+            _bump_pa()
+            _bump_refresh()
+        except Exception:
+            db.rollback()
+            import traceback
+            traceback.print_exc()
+            ui.notification_show("Couldn't save that position change -- nothing was saved.", type="error", duration=10)
+        finally:
+            db.close()
+
+    @render.ui
+    def defense_status_card():
+        """Dec 21 2026 (Ryker): who is at each position for the team in the
+        field right now, and what's missing before the next pitch."""
+        _pa_tick()
+        _refresh_tick()
+        if not _access_ok() or not _can_edit():
+            return None
+        game_id = _active_game_id()
+        if game_id is None:
+            return None
+        db = get_session()
+        try:
+            ctx = _load_tracking_context(db, game_id)
+            if ctx is None:
+                return None
+            game, pitches, squad_a_slots, squad_b_slots, opponent_lineup_slots, state, _c = ctx
+            if game.status != "In Progress" or game.uses_three_squad_intrasquad:
+                return None
+            names = {pos.position_id: pos.position_name for pos in db.query(Position).all()}
+            if game.is_intrasquad:
+                squad = "B" if state["is_our_batting"] else "A"
+                slots, label, ours = (squad_b_slots if squad == "B" else squad_a_slots), _squad_display(game, squad), True
+            elif state["is_our_batting"]:
+                slots, ours = opponent_lineup_slots, False
+                label = game.opponent_team.team_name if game.opponent_team else (game.opponent_name or "Opponent")
+            else:
+                slots, label, ours = squad_a_slots, "Pitt State", True
+            res = defense_positions.defense_at(slots, names, len(pitches) + 1)
+            ids = list(res["by_position"].values())
+            if ours:
+                who = {p.player_id: p.last_name for p in db.query(Player).filter(Player.player_id.in_(ids)).all()} if ids else {}
+            else:
+                who = {op.opponent_player_id: op.player_name for op in db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id.in_(ids)).all()} if ids else {}
+            cells = " · ".join(f"{p}: {who.get(res['by_position'][p], '?')}" if p in res["by_position"] else f"{p}: —"
+                               for p in defense_positions.FIELD_POSITIONS)
+            problem = defense_positions.problem_text(res, label) if slots else f"{label} has no lineup saved."
+            children = [ui.p(f"In the field: {label}", class_="fw-bold mb-1"), ui.p(cells, class_="small mb-1")]
+            moves = sorted(game.position_switches, key=lambda w: (w.pitch_sequence_at_entry, w.created_at or datetime.min))
+            if moves:
+                slot_by_id = {sl.lineup_slot_id: sl for sl in (squad_a_slots + squad_b_slots + (_c or []))}
+                opp_by_id = {sl.opponent_lineup_slot_id: sl for sl in opponent_lineup_slots}
+                choices = {}
+                for w in moves:
+                    if w.lineup_slot_id:
+                        sl = slot_by_id.get(w.lineup_slot_id)
+                        who = (f"{_squad_display(game, sl.squad)} #{sl.batting_order}" if game.is_intrasquad else f"PSU #{sl.batting_order}") if sl else "PSU"
+                    else:
+                        sl = opp_by_id.get(w.opponent_lineup_slot_id)
+                        who = f"Their #{sl.batting_order}" if sl else "Their player"
+                    choices[str(w.position_switch_id)] = f"{who} to {names.get(w.new_position_id, '?')} (inning {w.inning}, after pitch {w.pitch_sequence_at_entry})"
+                children.append(ui.tags.details(
+                    ui.tags.summary("Delete a position move entered by mistake", class_="small"),
+                    ui.input_select("delete_position_move_select", None, choices=choices, selected=str(moves[-1].position_switch_id)),
+                    ui.input_action_button("delete_position_move_btn", "Delete this move", class_="btn-sm btn-outline-danger"),
+                    class_="mt-1",
+                ))
+            if problem:
+                warn_only = game.is_intrasquad or (("step_mode" in input) and input.step_mode() == "paper")
+                children.append(ui.p(problem + (" Pitches still save, but positions aren't tracked until it's fixed." if warn_only
+                                                else " Pitches can't be recorded until it's fixed."),
+                                     class_="text-warning small mb-0" if warn_only else "text-danger small mb-0"))
+            return ui.div(*children, class_="mt-2 mb-2")
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.delete_position_move_btn)
+    def _delete_position_move():
+        """Dec 21 2026: remove a position move entered by mistake."""
+        game_id = _active_game_id()
+        raw = input.delete_position_move_select() if "delete_position_move_select" in input else ""
+        if game_id is None or not raw:
+            return
+        db = get_session()
+        try:
+            row = db.query(DefensivePositionSwitch).filter(
+                DefensivePositionSwitch.position_switch_id == int(raw), DefensivePositionSwitch.game_id == game_id).first()
+            if row is None:
+                return
+            db.delete(row)
+            db.commit()
+            ui.notification_show("Deleted that position move.", type="message", duration=6)
+            _bump_pa()
+            _bump_refresh()
+        except Exception:
+            db.rollback()
+            import traceback
+            traceback.print_exc()
+            ui.notification_show("Couldn't delete that move -- nothing was changed.", type="error", duration=10)
         finally:
             db.close()
 
@@ -5742,6 +6103,10 @@ def game_tracking_server(input, output, session, app_state):
                 db.query(RapsodoPitch).filter(RapsodoPitch.game_pitch_id == pid).update({"game_pitch_id": None})
                 db.query(GameVideoClip).filter(GameVideoClip.matched_game_pitch_id == pid).update({"matched_game_pitch_id": None})
                 db.delete(last_pitch)
+                db.flush()
+                # Dec 21 2026: subs, pitching changes and position moves made
+                # after this pitch still apply to the pitch that replaces it.
+                pitch_anchors.close_gap(db, game_id, anchor)
             else:
                 ui.notification_show("Nothing to undo yet in this game.", type="warning", duration=6)
                 return
@@ -5827,6 +6192,20 @@ def game_tracking_server(input, output, session, app_state):
             game, pitches, squad_a_slots, squad_b_slots, opponent_lineup_slots, state, squad_c_slots = ctx
             if game.status != "In Progress":
                 return
+            # Dec 21 2026 (Ryker): every pitch needs all eight field positions.
+            _def_problem = fielding_defense_problem(db, game, state, squad_a_slots, squad_b_slots,
+                                                    opponent_lineup_slots, len(pitches) + 1)
+            if _def_problem:
+                # Ryker: block live real games; only warn for intrasquads and paper-chart entry.
+                _warn_only = game.is_intrasquad or (("step_mode" in input) and input.step_mode() == "paper")
+                if _warn_only:
+                    ui.notification_show(_def_problem + " The pitch is saved, but positions aren't being tracked.",
+                                         type="warning", duration=6)
+                else:
+                    ui.notification_show(_def_problem + (" Fix it in the lineup changes under Who's Up, then record the pitch."
+                                                         if "no lineup saved" not in _def_problem else ""),
+                                         type="error", duration=12)
+                    return
 
             our_player_choice = opp_hand_choice = opp_batting_order_choice = opp_player_choice = opp_our_player_choice = None
             batting_squad = None

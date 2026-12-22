@@ -97,6 +97,7 @@ import field_location
 import click_widgets
 from click_widgets import build_clickable_widget as _build_clickable_widget
 import ui_helpers
+import pitch_anchors
 
 # Touching ANY of these routes a Pitch Log save through the preview-then-
 # confirm flow instead of saving instantly -- see module docstring.
@@ -1973,6 +1974,10 @@ def register_game_tracking_pitch_log(
             game_id_for_replay = pitch.game_id
             db.delete(pitch)
             db.flush()
+            # Dec 21 2026: renumber later pitches and everything anchored to
+            # them so there's no gap (subs and position moves stay on the
+            # same pitches).
+            pitch_anchors.close_gap(db, game_id_for_replay, deleted_seq)
             # ...and every later pitch's count/outs/bases/inning/RE plus the
             # score are recomputed from the whole game (they used to keep
             # their stale values after a mid-game delete).

@@ -1220,6 +1220,7 @@ class Game(Base):
     squad_c_starting_pitcher = relationship("Player", foreign_keys=[squad_c_starting_pitcher_id])
     opponent_lineup_slots = relationship("OpponentLineupSlot", back_populates="game", cascade="all, delete-orphan", order_by="OpponentLineupSlot.batting_order")
     opponent_lineup_restarts = relationship("OpponentLineupRestart", back_populates="game", cascade="all, delete-orphan", order_by="OpponentLineupRestart.pitch_sequence_at_entry")
+    position_switches = relationship("DefensivePositionSwitch", back_populates="game", cascade="all, delete-orphan", order_by="DefensivePositionSwitch.pitch_sequence_at_entry")
     opponent_starting_pitcher = relationship("OpponentPlayer", foreign_keys=[opponent_starting_pitcher_id])
     pitches = relationship("GamePitch", back_populates="game", cascade="all, delete-orphan", order_by="GamePitch.pitch_sequence")
     pitching_changes = relationship("PitchingChange", back_populates="game", cascade="all, delete-orphan", order_by="PitchingChange.pitch_sequence_at_entry")
@@ -1276,6 +1277,8 @@ class GameLineupSlot(Base):
     player = relationship("Player")
     starting_position = relationship("Position")
     substitutions = relationship("LineupSubstitution", back_populates="lineup_slot", cascade="all, delete-orphan", order_by="LineupSubstitution.pitch_sequence_at_entry")
+    position_switches = relationship("DefensivePositionSwitch", back_populates="lineup_slot", cascade="all, delete-orphan",
+                                     foreign_keys="DefensivePositionSwitch.lineup_slot_id", order_by="DefensivePositionSwitch.pitch_sequence_at_entry")
 
 
 class OpponentLineupSlot(Base):
@@ -1293,12 +1296,15 @@ class OpponentLineupSlot(Base):
     game_id = Column(Integer, ForeignKey("games.game_id"), nullable=False)
     batting_order = Column(Integer, nullable=False)  # 1-9
     opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id"), nullable=False)
+    starting_position_id = Column(Integer, ForeignKey("positions.position_id"), nullable=True)  # Dec 21 2026: their defensive position (spring 2027 on, required before the first pitch)
 
     game = relationship("Game", back_populates="opponent_lineup_slots")
     opponent_player = relationship("OpponentPlayer")
     # Oct 31 2026: mid-game substitutions into this spot (see OpponentLineupSubstitution).
     substitutions = relationship("OpponentLineupSubstitution", back_populates="slot", cascade="all, delete-orphan",
                                  order_by="OpponentLineupSubstitution.pitch_sequence_at_entry")
+    position_switches = relationship("DefensivePositionSwitch", back_populates="opponent_lineup_slot", cascade="all, delete-orphan",
+                                     foreign_keys="DefensivePositionSwitch.opponent_lineup_slot_id", order_by="DefensivePositionSwitch.pitch_sequence_at_entry")
 
 
 class OpponentLineupSubstitution(Base):
@@ -1317,6 +1323,7 @@ class OpponentLineupSubstitution(Base):
     inning = Column(Integer, nullable=False)
     outs_at_entry = Column(Integer, nullable=False)
     pitch_sequence_at_entry = Column(Integer, nullable=False)  # same convention as LineupSubstitution
+    new_position_id = Column(Integer, ForeignKey("positions.position_id"), nullable=True)  # Dec 21 2026: NULL = takes over the spot's current position
     created_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -1423,6 +1430,34 @@ class LineupSubstitution(Base):
     game = relationship("Game", back_populates="lineup_substitutions")
     lineup_slot = relationship("GameLineupSlot", back_populates="substitutions")
     player = relationship("Player")
+    new_position = relationship("Position")
+
+
+class DefensivePositionSwitch(Base):
+    """Dec 21 2026 (Ryker): a player ALREADY in the game moves to a
+    different defensive position with no substitution (e.g. the catcher
+    moves to 1B). For either team: exactly one of lineup_slot_id (ours,
+    any squad) or opponent_lineup_slot_id (theirs) is set. Anchored like
+    every other in-game event: pitch_sequence_at_entry = the game's pitch
+    count when it happened, so it applies to pitches AFTER that number.
+    Together with the lineups and substitutions this gives who is at every
+    position on every pitch -- see shiny_app/defense_positions.py."""
+    __tablename__ = "defensive_position_switches"
+
+    position_switch_id = Column(Integer, primary_key=True)
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="CASCADE"), nullable=False, index=True)
+    lineup_slot_id = Column(Integer, ForeignKey("game_lineup_slots.lineup_slot_id", ondelete="CASCADE"), nullable=True)
+    opponent_lineup_slot_id = Column(Integer, ForeignKey("opponent_lineup_slots.opponent_lineup_slot_id", ondelete="CASCADE"), nullable=True)
+    new_position_id = Column(Integer, ForeignKey("positions.position_id"), nullable=False)
+    inning = Column(Integer, nullable=False)
+    outs_at_entry = Column(Integer, nullable=False)
+    pitch_sequence_at_entry = Column(Integer, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    game = relationship("Game", back_populates="position_switches")
+    lineup_slot = relationship("GameLineupSlot", back_populates="position_switches", foreign_keys=[lineup_slot_id])
+    opponent_lineup_slot = relationship("OpponentLineupSlot", back_populates="position_switches", foreign_keys=[opponent_lineup_slot_id])
     new_position = relationship("Position")
 
 
