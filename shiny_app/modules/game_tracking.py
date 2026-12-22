@@ -6086,6 +6086,7 @@ def game_tracking_server(input, output, session, app_state):
                 .first()
             )
             anchor = last_pitch.pitch_sequence if last_pitch is not None else 0
+            kept_note = ""
             after = (
                 [("event", e.created_at, e) for e in db.query(GameRunnerEvent).filter(
                     GameRunnerEvent.game_id == game_id, GameRunnerEvent.pitch_sequence_after == anchor)]
@@ -6106,7 +6107,7 @@ def game_tracking_server(input, output, session, app_state):
                 db.flush()
                 # Dec 21 2026: subs, pitching changes and position moves made
                 # after this pitch still apply to the pitch that replaces it.
-                pitch_anchors.close_gap(db, game_id, anchor)
+                kept_note = pitch_anchors.kept_text(pitch_anchors.close_gap(db, game_id, anchor))
             else:
                 ui.notification_show("Nothing to undo yet in this game.", type="warning", duration=6)
                 return
@@ -6122,7 +6123,7 @@ def game_tracking_server(input, output, session, app_state):
             game.opponent_score = result["opponent_score"]
             game.squad_c_score = result["squad_c_score"]
             db.commit()
-            ui.notification_show(f"Undid {label}.", type="message", duration=8)
+            ui.notification_show(f"Undid {label}.{kept_note}", type="message", duration=10 if kept_note else 8)
         except Exception:
             db.rollback()
             import traceback

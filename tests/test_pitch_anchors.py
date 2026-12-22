@@ -56,7 +56,9 @@ def test_undo_last_pitch_keeps_move_for_next_pitch(db):
     db.commit()
     db.delete(ps[9])
     db.flush()
-    pitch_anchors.close_gap(db, 1, 10)
+    kept = pitch_anchors.close_gap(db, 1, 10)
+    assert kept == ["position move"]
+    assert "position move logged after it is kept and now applies" in pitch_anchors.kept_text(kept)
     db.commit()
     # next pitch recorded is #10; the move (now after #9) applies to it
     assert db.query(m.DefensivePositionSwitch).one().pitch_sequence_at_entry == 9

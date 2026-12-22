@@ -1977,7 +1977,7 @@ def register_game_tracking_pitch_log(
             # Dec 21 2026: renumber later pitches and everything anchored to
             # them so there's no gap (subs and position moves stay on the
             # same pitches).
-            pitch_anchors.close_gap(db, game_id_for_replay, deleted_seq)
+            kept_note = pitch_anchors.kept_text(pitch_anchors.close_gap(db, game_id_for_replay, deleted_seq))
             # ...and every later pitch's count/outs/bases/inning/RE plus the
             # score are recomputed from the whole game (they used to keep
             # their stale values after a mid-game delete).
@@ -1999,7 +1999,7 @@ def register_game_tracking_pitch_log(
                 game.opponent_score = result["opponent_score"]
                 game.squad_c_score = result["squad_c_score"]
             db.commit()
-            ui.notification_show(f"Deleted pitch #{deleted_seq}.", type="message", duration=6)
+            ui.notification_show(f"Deleted pitch #{deleted_seq}." + kept_note, type="message", duration=10 if kept_note else 6)
         except Exception:
             db.rollback()
             import traceback
