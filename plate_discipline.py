@@ -16,7 +16,7 @@ as separate fields (see strike_zone.py's docstring for why):
 Whiff % vs. SwStr % -- two different denominators, per Ryker, not the
 same stat under two names: Whiff % = whiffs / SWINGS (how often a
 swing misses); SwStr % = whiffs / ALL PITCHES seen or thrown (how
-often any given pitch results in a swinging strike, unconditional on
+often any given pitch results in a swing and miss, unconditional on
 whether it was swung at). Both are reported everywhere this module
 tracks whiffs.
 

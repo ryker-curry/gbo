@@ -41,7 +41,7 @@ RESULTS_WORDS = {
     "FIP": ("FIP", "strikeouts, walks, HBP and home runs -- the things a pitcher controls (lower is better)"),
     "WHIP": ("WHIP", "walks + hits per inning (lower is better)"),
     "K/BB": ("K/BB", "strikeouts for every walk"),
-    "CSW %": ("CSW %", "called strikes + swinging strikes per pitch"),
+    "CSW %": ("CSW %", "called strikes + swings and misses per pitch"),
     "Zone Execution %": ("Hit-the-spot %", "pitches within half a foot of the called box"),
 }
 

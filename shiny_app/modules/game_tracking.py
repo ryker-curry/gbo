@@ -3615,8 +3615,9 @@ def game_tracking_server(input, output, session, app_state):
                 ui.output_ui("result_fields_body"),
                 ui.hr(),
                 ui.output_ui("record_pitch_controls"),
-                ui.p("Shortcuts: B ball · C called strike · S swinging strike · F foul · X in play · H hit by pitch · "
-                     "1-5 pitch type (1 FB, 2 CB, 3 SL, 4 CH, 5 CT) · Enter records the pitch.",
+                ui.p("Shortcuts: B ball · C called strike · S swing and miss · F foul · X in play · H hit by pitch · "
+                     "1-5 pitch type (1 FB, 2 CB, 3 SL, 4 CH, 5 CT) · Enter records the pitch. "
+                     "Caught foul tip = S, not F.",
                      class_="text-muted small gbo-gt-keys"),
                 ui.tags.script(_SHORTCUT_JS.replace("__NS__", session.ns("x")[:-1])),
             )
