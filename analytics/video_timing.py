@@ -10,6 +10,9 @@ What's shown, per the Nov 27 2026 hand-timing check (15 PSU pitches):
   - Tempo: Savant-style median release-to-release between back-to-back
     pitches to the same batter, bases empty vs runners on.
 Rows with review_status 'rejected' are left out of everything.
+Dec 22 2026 (game-day upload, Ryker): rows still 'flagged' (waiting for review)
+are left out of the numbers too; only the review page asks for them
+(base_query(..., include_flagged=True)). 'auto' and 'confirmed' rows count.
 """
 
 from collections import defaultdict
@@ -87,9 +90,11 @@ def summarize(rows):
     }
 
 
-def base_query(db, date_from=None, date_to=None):
+def base_query(db, date_from=None, date_to=None, include_flagged=False):
     q = db.query(VideoPitchTiming).filter(VideoPitchTiming.active.is_(True),
                                           VideoPitchTiming.review_status != "rejected")
+    if not include_flagged:
+        q = q.filter(VideoPitchTiming.review_status != "flagged")
     if date_from:
         q = q.filter(VideoPitchTiming.game_date >= date_from)
     if date_to:
@@ -134,5 +139,5 @@ def staff_table(db, date_from=None, date_to=None, team="ours"):
 
 
 def review_queue(db, status=("flagged",)):
-    return (base_query(db).filter(VideoPitchTiming.review_status.in_(status))
+    return (base_query(db, include_flagged=True).filter(VideoPitchTiming.review_status.in_(status))
             .order_by(VideoPitchTiming.game_date.desc(), VideoPitchTiming.awre_log_id).all())

@@ -101,7 +101,7 @@ def video_timing_review_server(input, output, session, app_state):
         tick()
         db = get_session()
         try:
-            rows = vt.base_query(db).filter(VideoPitchTiming.runners_on.is_(True)).all()
+            rows = vt.base_query(db, include_flagged=True).filter(VideoPitchTiming.runners_on.is_(True)).all()
         finally:
             db.close()
         head = [ui.h5("Leg lift labels", class_="gbo-section-title"),
@@ -127,7 +127,7 @@ def video_timing_review_server(input, output, session, app_state):
     def _leg_rows(db):
         d, opp = input.vr_leg_game().split("|", 1)
         from datetime import date as _date
-        rows = (vt.base_query(db).filter(VideoPitchTiming.runners_on.is_(True),
+        rows = (vt.base_query(db, include_flagged=True).filter(VideoPitchTiming.runners_on.is_(True),
                                          VideoPitchTiming.game_date == _date.fromisoformat(d)).all())
         rows = [r for r in rows if (r.opponent_name or "") == opp]
         rows.sort(key=lambda r: (r.inning_number or 0, float(r.release_epoch) if r.release_epoch is not None else 0,

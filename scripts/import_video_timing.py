@@ -3,6 +3,8 @@ Import a gbo-tracker video timing run into GBO (Nov 2026).
 
     python3 -m scripts.import_video_timing ~/Movies/gbo-tracker/output/807577_v2/delivery.csv --date 2026-05-17 --opponent "Augustana"
     (add --dry-run to see the matching report without saving)
+    Game day (Dec 22 2026): add --model .../output/<game>/pitcher.csv to take timing from the locked pitcher model
+    (gbo-tracker runs this for you: python game_day.py <game> --upload)
 """
 
 import argparse
@@ -17,11 +19,12 @@ def main():
     ap.add_argument("csv")
     ap.add_argument("--date", required=True, help="game date, YYYY-MM-DD")
     ap.add_argument("--opponent", help="opponent name (needed when GBO has two games that day)")
+    ap.add_argument("--model", help="locked pitcher model output (gbo-tracker output/<game>/pitcher.csv): timing + review flags come from it")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     db = get_session()
     try:
-        rep = import_file(db, a.csv, date.fromisoformat(a.date), a.opponent, a.dry_run)
+        rep = import_file(db, a.csv, date.fromisoformat(a.date), a.opponent, a.dry_run, model_path=a.model)
     finally:
         db.close()
     print(f"{rep['rows']} pitches, {rep['flagged']} flagged for review")

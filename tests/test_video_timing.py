@@ -44,3 +44,53 @@ def test_tempo_and_summary():
     assert s["tempo_on"] == 23.0 and s["tempo_on_pairs"] == 3
     assert s["stretch_pitches"] == 5 and s["time_to_release"] == 1.0 and s["fastest_to_release"] == 0.95
     assert s["plate_default_flight"] is True and len(s["trend"]) == 1
+
+
+def test_build_model_records_takes_locked_model_timing_and_flags():
+    """Dec 22 2026 game-day upload: timing from pitcher.csv, facts from delivery.csv."""
+    from services.video_timing_import import build_model_records
+    rows = [
+        {"game_id": "793900", "log_id": "11", "atbat_id": "5", "inning": "Top 2", "count": "1-1", "bases": "1B",
+         "pitcher_team": "Pittsburg State University", "pitcher_name": "Ty Blecha", "pitcher_lefty": "False",
+         "hold_time": "9.9", "time_to_release": "9.9", "release_s": "1.0", "flag": "old rule flag"},
+        {"game_id": "793900", "log_id": "12", "atbat_id": "6", "inning": "Top 2", "count": "0-0", "bases": "Empty",
+         "pitcher_team": "Pittsburg State University", "pitcher_name": "Ty Blecha", "pitcher_lefty": "False",
+         "release_s": "2.0"},
+        {"game_id": "793900", "log_id": "13", "atbat_id": "7", "inning": "Bot 2", "count": "0-1", "bases": "1B-2B",
+         "pitcher_team": "Rogers State", "pitcher_name": "M Klein", "pitcher_lefty": "True", "release_s": "3.0"},
+        {"game_id": "793900", "log_id": "14", "atbat_id": "8", "inning": "Bot 3", "count": "0-0", "bases": "1B",
+         "pitcher_team": "Rogers State", "pitcher_name": "S Hatch", "pitcher_lefty": "True", "release_s": "4.0"},
+    ]
+    model = [
+        {"log_id": "11", "lefty": "False", "delivery": "Stretch", "release_s": "14.2", "first_move_s": "13.1",
+         "time_to_release": "1.1", "time_to_plate": "1.55", "flight": "0.45", "flight_source": "velo",
+         "hold_start_s": "11.0", "hold_time": "2.1", "knee_lift": "0.8", "review": "False", "flag_reasons": "",
+         "model_version": "pitcher-2026-12-21"},
+        {"log_id": "12", "lefty": "False", "delivery": "Windup", "release_s": "12.0", "time_to_release": "",
+         "review": "False", "model_version": "pitcher-2026-12-21"},
+        {"log_id": "13", "lefty": "True", "delivery": "Stretch", "release_s": "15.0", "first_move_s": "14.0",
+         "time_to_release": "1.0", "time_to_plate": "1.5", "hold_time": "", "review": "True",
+         "flag_reasons": "first move unsure", "model_version": "pitcher-2026-12-21"},
+    ]
+    a, b, c, d = build_model_records(rows, model, date(2027, 2, 12), "Rogers State")
+    assert a["time_to_release"] == 1.1 and a["hold_time"] == 2.1 and a["release_s"] == 14.2 and a["flag"] is None
+    assert a["camera"] == "pittstate_1_3" and a["leg_lift"] == 0.8 and a["model_version"] == "pitcher-2026-12-21"
+    assert b["delivery"] == "Windup" and b["release_s"] == 12.0 and b.get("time_to_release") is None
+    assert c["flag"] == "first move unsure" and c["hold_time"] is None and c["camera"] == "pittstate_1_4"
+    assert d["flag"] == "not in the pitcher model run" and d.get("time_to_release") is None
+
+
+def test_model_records_move_release_clock_and_clear_old_numbers():
+    from services.video_timing_import import build_model_records
+    rows = [{"game_id": "1", "log_id": "21", "inning": "Top 1", "count": "0-0", "bases": "1B",
+             "pitcher_team": "Pittsburg State University", "pitcher_name": "A B", "pitcher_lefty": "False",
+             "release_s": "1.267", "release_epoch": "1000.000", "time_to_release": "0.9"},
+            {"game_id": "1", "log_id": "22", "inning": "Top 1", "count": "0-0", "bases": "Empty",
+             "pitcher_team": "Pittsburg State University", "pitcher_name": "A B", "pitcher_lefty": "False",
+             "release_s": "5.0", "release_epoch": "2000.000"}]
+    model = [{"log_id": "21", "delivery": "Stretch", "release_s": "13.268", "time_to_release": "1.0",
+              "review": "False", "model_version": "pitcher locked_2026-12-10 / entry 2026-12-20"},
+             {"log_id": "22", "delivery": "Windup", "release_s": "5.5", "review": "False"}]
+    a, b = build_model_records(rows, model, date(2027, 2, 12))
+    assert a["release_epoch"] == 1012.001 and a["model_version"] == "pitcher-2026-12-20"
+    assert b["release_epoch"] == 2000.5 and "time_to_release" in b and b["time_to_release"] is None

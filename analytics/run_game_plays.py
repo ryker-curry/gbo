@@ -126,7 +126,7 @@ def timed_plays(db, date_from=None, date_to=None, game_id=None):
     logs = [r.awre_log_id for r in rows if r.awre_log_id is not None]
     vpts = {v.awre_log_id: v for v in db.query(VideoPitchTiming).filter(VideoPitchTiming.awre_log_id.in_(logs),
                                                                          VideoPitchTiming.active.is_(True),   # same rule as video_timing.base_query
-                                                                         VideoPitchTiming.review_status != "rejected")} if logs else {}
+                                                                         VideoPitchTiming.review_status.notin_(("rejected", "flagged")))} if logs else {}
     gids = {r.game_id for r in rows if r.game_id}
     games = {g.game_id: g for g in db.query(Game).filter(Game.game_id.in_(gids))} if gids else {}
     names = _names(db, rows)

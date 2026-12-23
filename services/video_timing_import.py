@@ -97,6 +97,52 @@ def build_records(rows, game_date, opponent=None):
     return recs
 
 
+def build_model_records(rows, model_rows, game_date, opponent=None):
+    """Dec 22 2026 (game-day upload): tracker rows from delivery.csv for the pitch facts (inning, count, AWRE ids,
+    pitcher), timing from the LOCKED pitcher model (gbo-tracker output/<game>/pitcher.csv, gbo_tracker/pitcher.py).
+    Model rules (pitcher chat, checked on 793900 + 772718: 37/37 unflagged stretch pitches within 4 frames):
+      - stretch pitches: first move, release, time to release, time to plate; hold only where the model kept it
+        (holds it isn't sure of are already blank; holds never send a pitch to review)
+      - windups (and windups with runners on): release only, for tempo
+      - review=True -> flag = the model's reasons -> review_status 'flagged' (kept out of the numbers until reviewed)
+    leg_lift = the model's knee lift reading; GBO still labels normal / slide step itself (analytics/leg_lift.py)."""
+    recs = build_records(rows, game_date, opponent)
+    model = {_int(m.get("log_id")): m for m in model_rows}
+    for rec in recs:
+        m = model.get(rec["awre_log_id"])
+        for k in ("hold_start_s", "first_move_s", "hold_time", "time_to_release", "flight_s", "flight_source",
+                  "time_to_plate", "flag"):
+            rec[k] = None                # set, not dropped: a re-import must clear numbers a pitch no longer has
+        if m is None:
+            rec["flag"] = "not in the pitcher model run"
+            continue
+        stretch = (m.get("delivery") == "Stretch")
+        rec["delivery"] = m.get("delivery") or rec["delivery"]
+        old_rel, new_rel = rec.get("release_s"), _num(m.get("release_s"))
+        rec["release_s"] = new_rel
+        # the clock times (tempo, hold mix) must follow the model's release, not the old rule's
+        if old_rel is not None and new_rel is not None:
+            for k in ("release_epoch", "release_epoch_synced"):
+                if rec.get(k) is not None:
+                    rec[k] = round(rec[k] + (new_rel - old_rel), 3)
+        elif new_rel is None:
+            rec["release_epoch"] = rec["release_epoch_synced"] = None
+        rec["leg_lift"] = _num(m.get("knee_lift"))
+        mv = m.get("model_version") or MODEL_VERSION   # e.g. "pitcher locked_2026-12-10 / entry 2026-12-20"
+        rec["model_version"] = ("pitcher-" + mv.split("entry")[-1].strip())[:20] if "entry" in mv else mv[:20]
+        rec["camera"] = "pittstate_1_4" if _bool(m.get("lefty")) else "pittstate_1_3"
+        if stretch:
+            rec.update({"first_move_s": _num(m.get("first_move_s")), "time_to_release": _num(m.get("time_to_release")),
+                        "time_to_plate": _num(m.get("time_to_plate")), "flight_s": _num(m.get("flight")),
+                        "flight_source": (m.get("flight_source") or None),
+                        "hold_start_s": _num(m.get("hold_start_s")), "hold_time": _num(m.get("hold_time"))})
+        if _bool(m.get("review")):
+            rec["flag"] = (m.get("flag_reasons") or "pitcher model review")[:80]
+        else:
+            rec["flag"] = None
+    return recs
+
+
 def link(db, recs, game_date, opponent=None):
     """Fill player_id, game_id, game_pitch_id. Returns a short report dict."""
     players = {(p.first_name or "").strip().lower() + " " + (p.last_name or "").strip().lower(): p.player_id
@@ -157,8 +203,12 @@ def save(db, recs):
     return added, updated
 
 
-def import_file(db, path, game_date, opponent=None, dry_run=False):
-    recs = build_records(parse_rows(path), game_date, opponent)
+def import_file(db, path, game_date, opponent=None, dry_run=False, model_path=None):
+    """model_path: the locked pitcher model's pitcher.csv (game-day upload, Dec 22 2026); without it, the Nov 27 rules."""
+    if model_path:
+        recs = build_model_records(parse_rows(path), parse_rows(model_path), game_date, opponent)
+    else:
+        recs = build_records(parse_rows(path), game_date, opponent)
     report = link(db, recs, game_date, opponent)
     report["rows"] = len(recs)
     report["flagged"] = sum(1 for r in recs if r.get("flag"))
