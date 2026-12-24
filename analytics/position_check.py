@@ -49,6 +49,7 @@ def parse_lineups(html: str):
 
 
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
+PARTICLES = {"van", "von", "de", "del", "della", "der", "den", "da", "di", "dos", "du", "la", "le", "st", "san", "mac"}
 
 
 def _clean(s):
@@ -73,15 +74,43 @@ def match_name(box_name, people):
     scores cut long names ('M. Kobuszews'), so a box last name that starts a
     GBO last name counts (5+ letters), with the first initial when given."""
     last, fi = _split_box_name(box_name)
-    hits = []
+    exact, prefix = [], []
     for pid, (first, gbo_last) in people.items():
         L = _clean(gbo_last)
         if not L or not last:
             continue
-        if L == last or (len(last) >= 5 and L.startswith(last)):
-            if not fi or not _clean(first) or _clean(first)[:1] == fi:
-                hits.append(pid)
+        if fi and _clean(first) and _clean(first)[:1] != fi:
+            continue
+        if L == last:
+            exact.append(pid)
+        elif len(last) >= 5 and L.startswith(last):
+            prefix.append(pid)
+    # Dec 24 2026: an exact last name wins ("Smith" is Smith, not Smithers)
+    hits = exact or prefix
     return hits[0] if len(hits) == 1 else None
+
+
+def split_display_name(name):
+    """(first, last) from how an opponent's name is stored: 'Van Dyke, John' ->
+    ('John', 'Van Dyke'); 'Garcia, Juan Carlos' -> ('Juan Carlos', 'Garcia');
+    'John Van Dyke' -> ('John', 'Van Dyke'); 'Smith' -> ('', 'Smith')."""
+    n = " ".join((name or "").split())
+    if "," in n:
+        last, first = n.split(",", 1)
+        return first.strip(), last.strip()
+    parts = n.split(" ")
+    if len(parts) == 1:
+        return "", parts[0]
+    # last name = the last word (a Jr./III stays with it), plus a particle
+    # before it: "Juan Carlos Garcia" -> Garcia, "John A. Smith" -> Smith,
+    # "John Van Dyke" -> Van Dyke
+    end = len(parts) - 1
+    if end > 1 and parts[end].lower().strip(".,") in SUFFIXES:
+        end -= 1
+    start = end
+    while start > 1 and parts[start - 1].lower().strip(".") in PARTICLES:
+        start -= 1
+    return " ".join(parts[:start]), " ".join(parts[start:])
 
 
 def gbo_positions_by_player(slots, position_names, field_pitch_sequences):

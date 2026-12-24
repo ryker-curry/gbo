@@ -9,8 +9,10 @@ For each pitch:
   - applies the Nov 27 2026 accuracy rules: windup pitches keep release only
     (for tempo); stretch pitches keep hold / first move / time to release /
     time to plate. Script-flagged pitches go to the review queue.
-Re-importing updates rows by AWRE pitch id but never overwrites a pitch a
-coach already confirmed or rejected in the review queue.
+Re-importing updates rows by AWRE pitch id. A rejected pitch stays rejected.
+A confirmed pitch stays confirmed only if its numbers didn't change; if a new
+run changes them it goes back to 'flagged' for review (Dec 24 2026, Ryker), so
+numbers nobody has checked never count.
 """
 
 import csv
@@ -180,8 +182,27 @@ def link(db, recs, game_date, opponent=None):
     return report
 
 
+# What a coach checks when he confirms a pitch: only these send it back to review.
+_REVIEWED = ("delivery", "release_s", "release_epoch", "release_epoch_synced", "hold_start_s", "first_move_s",
+             "hold_time", "time_to_release", "flight_s", "flight_source", "time_to_plate", "leg_lift")
+
+
+def _differs(key, old, new):
+    """Compared at the column's own decimal places, so a value the database
+    rounded on the way in doesn't count as a change."""
+    from decimal import Decimal
+    num = (int, float, Decimal)
+    if isinstance(old, num) and isinstance(new, num) and not isinstance(old, bool) and not isinstance(new, bool):
+        scale = getattr(VideoPitchTiming.__table__.columns[key].type, "scale", None) or 3
+        return round(Decimal(str(old)), scale) != round(Decimal(str(new)), scale)
+    if old is None or new is None:
+        return (old is None) != (new is None)
+    return str(old) != str(new)
+
+
 def save(db, recs):
-    """Insert or update by AWRE pitch id. Never touches a confirmed/rejected pitch's review."""
+    """Insert or update by AWRE pitch id. Rejected stays rejected; confirmed
+    stays confirmed unless its numbers changed, then it goes back to review."""
     existing = {v.awre_log_id: v for v in db.query(VideoPitchTiming)
                 .filter(VideoPitchTiming.awre_log_id.in_([r["awre_log_id"] for r in recs])).all()}
     added = updated = 0
@@ -193,9 +214,15 @@ def save(db, recs):
             db.add(v)
             added += 1
         else:
+            changed = any(_differs(k, getattr(v, k, None), rec[k]) for k in _REVIEWED if k in rec)
             for k, val in rec.items():
                 setattr(v, k, val)
-            if v.review_status not in ("confirmed", "rejected"):
+            if v.review_status == "confirmed" and changed:
+                # Dec 24 2026: what the coach confirmed isn't what's there now
+                v.review_status = "flagged"
+                if not v.flag:
+                    v.flag = "numbers changed after review"
+            elif v.review_status not in ("confirmed", "rejected"):
                 v.review_status = "flagged" if rec.get("flag") else "auto"
             v.updated_at = datetime.utcnow()
             updated += 1

@@ -196,6 +196,10 @@ def season_hitting(db, player_id, season_id):
 # Next game + scouting report
 # =============================================================================
 
+SERIES_WINDOW_DAYS = 7      # a report's series date must be this close to the game
+UNDATED_REPORT_DAYS = 30    # a report with no series date counts if made this recently
+
+
 def next_game(db, today=None):
     from analytics.coach_dashboard import next_game as coach_next
     from models import AdvanceReport
@@ -204,8 +208,20 @@ def next_game(db, today=None):
         return None
     report = None
     if ng.get("opponent_team_id") and not ng.get("intrasquad"):
-        r = (db.query(AdvanceReport).filter(AdvanceReport.opponent_team_id == ng["opponent_team_id"],
-                                            AdvanceReport.published.is_(True))
+        # Dec 24 2026, Ryker: only a report for THIS series -- series date
+        # within a week of the game, or (no series date) made in the last 30 days.
+        from datetime import date as _date, datetime as _dt, timedelta
+        from sqlalchemy import and_, or_
+        gd = ng.get("date") or today or _date.today()
+        now = _dt.combine(today or _date.today(), _dt.min.time())
+        r = (db.query(AdvanceReport).filter(
+                AdvanceReport.opponent_team_id == ng["opponent_team_id"],
+                AdvanceReport.published.is_(True),
+                or_(and_(AdvanceReport.series_date.isnot(None),
+                         AdvanceReport.series_date >= gd - timedelta(days=SERIES_WINDOW_DAYS),
+                         AdvanceReport.series_date <= gd + timedelta(days=SERIES_WINDOW_DAYS)),
+                    and_(AdvanceReport.series_date.is_(None),
+                         AdvanceReport.created_at >= now - timedelta(days=UNDATED_REPORT_DAYS))))
              .order_by(AdvanceReport.updated_at.desc()).first())
         if r is not None:
             report = {"report_id": r.report_id, "title": r.title, "series_date": r.series_date}

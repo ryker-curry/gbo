@@ -2685,11 +2685,8 @@ def game_tracking_server(input, output, session, app_state):
             opp_ids = {sl.opponent_player_id for sl in opponent_lineup_slots} | {sb.opponent_player_id for sl in opponent_lineup_slots for sb in sl.substitutions}
             opp_people = {}
             for op in (db.query(OpponentPlayer).filter(OpponentPlayer.opponent_player_id.in_(opp_ids)).all() if opp_ids else []):
-                parts = (op.player_name or "").replace(",", " ").split()
-                if "," in (op.player_name or ""):
-                    opp_people[op.opponent_player_id] = (parts[-1] if len(parts) > 1 else "", parts[0] if parts else "")
-                else:
-                    opp_people[op.opponent_player_id] = (parts[0] if len(parts) > 1 else "", parts[-1] if parts else "")
+                # Dec 24 2026: "Van Dyke, John" / "Garcia, Juan Carlos" keep their whole last / first name
+                opp_people[op.opponent_player_id] = pc.split_display_name(op.player_name)
             opp_label = game.opponent_team.team_name if game.opponent_team else (game.opponent_name or "Opponent")
             psu_field = [pt.pitch_sequence for pt in pitches if not pt.is_our_team_batting]
             opp_field = [pt.pitch_sequence for pt in pitches if pt.is_our_team_batting]

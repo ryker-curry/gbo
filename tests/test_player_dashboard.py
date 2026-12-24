@@ -80,3 +80,23 @@ def test_pitchers_get_scouting_reports(monkeypatch):
         for pitcher in (True, False):
             keys = [p.key for s in nav.build_nav_sections("Player", None, pitcher) for p in s.pages]
             assert "advance_scouting" in keys, (mode, pitcher)
+
+
+def test_next_game_skips_an_old_series_report(monkeypatch, db):
+    """Dec 24 2026: a report on the same opponent from an old series isn't 'up'."""
+    import analytics.coach_dashboard as cd
+    from models import AdvanceReport
+    game_day = dt.date(2027, 3, 5)
+    monkeypatch.setattr(cd, "next_game", lambda db, today=None: {"opponent_team_id": 1, "intrasquad": False,
+                                                                  "opponent": "Washburn", "date": game_day})
+    db.add(AdvanceReport(report_id=901, opponent_team_id=1, title="Last spring", published=True,
+                         series_date=dt.date(2026, 3, 6)))
+    db.add(AdvanceReport(report_id=902, opponent_team_id=1, title="Undated, old", published=True,
+                         created_at=dt.datetime(2026, 4, 1), updated_at=dt.datetime(2026, 4, 1)))
+    db.flush()
+    assert pdash.next_game(db, today=dt.date(2027, 3, 1))["report"] is None
+    db.add(AdvanceReport(report_id=903, opponent_team_id=1, title="This series", published=True,
+                         series_date=dt.date(2027, 3, 5)))
+    db.flush()
+    assert pdash.next_game(db, today=dt.date(2027, 3, 1))["report"]["title"] == "This series"
+    db.rollback()

@@ -56,3 +56,25 @@ def test_pinch_hitter_not_counted_when_batting():
     slot = NS(player_id=4, starting_position_id=6, position_switches=[],
               substitutions=[NS(player_id=9, pitch_sequence_at_entry=10, created_at=t, new_position_id=None)])
     assert pc.gbo_positions_by_player([slot], names, range(1, 11)) == {4: {"SS"}}
+
+
+def test_exact_last_name_beats_prefix():
+    """Dec 24 2026: 'Smith, John' is John Smith even with a Jim Smithers on the team."""
+    people = {1: ("John", "Smith"), 2: ("Jim", "Smithers")}
+    assert pc.match_name("Smith, John", people) == 1
+    assert pc.match_name("Smithe, J", people) == 2
+
+
+def test_two_word_names_split_whole():
+    assert pc.split_display_name("Van Dyke, John") == ("John", "Van Dyke")
+    assert pc.split_display_name("Garcia, Juan Carlos") == ("Juan Carlos", "Garcia")
+    assert pc.split_display_name("John Van Dyke") == ("John", "Van Dyke")
+    assert pc.split_display_name("Smith") == ("", "Smith")
+    assert pc.split_display_name("Juan Carlos Garcia") == ("Juan Carlos", "Garcia")
+    assert pc.split_display_name("John A. Smith") == ("John A.", "Smith")
+    assert pc.split_display_name("John Smith Jr.") == ("John", "Smith Jr.")
+    assert pc.match_name("Garcia, Juan", {9: pc.split_display_name("Juan Carlos Garcia")}) == 9
+    assert pc.match_name("Smith, John", {10: pc.split_display_name("John A. Smith")}) == 10
+    assert pc.match_name("Smith, John", {11: pc.split_display_name("John Smith Jr.")}) == 11
+    assert pc.match_name("Van Dyke, John", {7: pc.split_display_name("John Van Dyke")}) == 7
+    assert pc.match_name("Garcia, Juan Carlos", {8: pc.split_display_name("Garcia, Juan Carlos")}) == 8

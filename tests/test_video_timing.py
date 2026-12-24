@@ -94,3 +94,38 @@ def test_model_records_move_release_clock_and_clear_old_numbers():
     a, b = build_model_records(rows, model, date(2027, 2, 12))
     assert a["release_epoch"] == 1012.001 and a["model_version"] == "pitcher-2026-12-20"
     assert b["release_epoch"] == 2000.5 and "time_to_release" in b and b["time_to_release"] is None
+
+
+def test_reupload_sends_changed_confirmed_pitch_back_to_review():
+    """Dec 24 2026: a confirmed pitch whose numbers change on re-upload goes
+    back to 'flagged'; unchanged stays confirmed; rejected stays rejected."""
+    from datetime import date
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import models
+    from models import VideoPitchTiming
+    from services.video_timing_import import build_model_records, save
+    eng = create_engine("sqlite://")
+    models.Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    rows = [{"game_id": "1", "log_id": str(i), "inning": "Top 1", "count": "0-0", "bases": "1B",
+             "pitcher_team": "Pittsburg State University", "pitcher_name": "A B", "pitcher_lefty": "False",
+             "release_s": "1.0"} for i in (21, 22, 23)]
+    def model(ttp21, ttp23):
+        return [{"log_id": "21", "delivery": "Stretch", "release_s": "13.0", "time_to_release": "1.0",
+                 "time_to_plate": ttp21, "review": "False"},
+                {"log_id": "22", "delivery": "Stretch", "release_s": "13.0", "time_to_release": "1.0",
+                 "time_to_plate": "1.4", "knee_lift": "0.8333", "review": "False"},
+                {"log_id": "23", "delivery": "Stretch", "release_s": "13.0", "time_to_release": "1.0",
+                 "time_to_plate": ttp23, "review": "False"}]
+    day = date(2027, 2, 12)
+    save(db, build_model_records(rows, model("1.4", "1.4"), day))
+    by = {v.awre_log_id: v for v in db.query(VideoPitchTiming)}
+    by[21].review_status = "confirmed"; by[22].review_status = "confirmed"; by[23].review_status = "rejected"
+    db.commit()
+    save(db, build_model_records(rows, model("3.6", "2.0"), day))
+    by = {v.awre_log_id: v for v in db.query(VideoPitchTiming)}
+    assert by[21].review_status == "flagged" and float(by[21].time_to_plate) == 3.6
+    assert by[21].flag == "numbers changed after review"
+    assert by[22].review_status == "confirmed"
+    assert by[23].review_status == "rejected"
