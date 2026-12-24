@@ -129,3 +129,83 @@ def test_reupload_sends_changed_confirmed_pitch_back_to_review():
     assert by[21].flag == "numbers changed after review"
     assert by[22].review_status == "confirmed"
     assert by[23].review_status == "rejected"
+
+
+def test_align_counts_uses_outs_when_a_pitch_is_missing():
+    """Dec 24 2026: GBO is missing the first batter's 2nd pitch and the 2nd batter's 1st."""
+    awre = [(1, 0, 0, 0), (2, 0, 1, 0), (3, 0, 0, 1), (4, 0, 1, 1), (5, 0, 0, 2)]
+    gbo = [(10, 0, 0, 0), (13, 0, 1, 1), (14, 0, 0, 2)]
+    assert align_counts(awre, gbo) == {1: 10, 4: 13, 5: 14}
+
+
+def _link_game(innings, our_batting_too, smartpark=False):
+    """A game in a throwaway database, then link() on its AWRE rows.
+    innings: GBO inning number for each real inning, {side_is_ours_batting: {real: gbo}}."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import models
+    from models import Game, GamePitch, SmartParkImport, SmartParkPitch
+    from services.video_timing_import import build_records, link
+    eng = create_engine("sqlite://")
+    models.Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    day = date(2027, 2, 12)
+    db.add(Game(game_id=1, game_date=day, opponent_name="Metro State", is_intrasquad=False, created_by_user_id=1))
+    if smartpark:
+        db.add(SmartParkImport(import_id=1, game_id=1, original_filename="a.csv", file_hash="x", uploaded_by_user_id=1))
+    db.flush()
+    rows, truth, n = [], {}, 0
+    for real in range(1, 10):
+        for batting in ((False, True) if our_batting_too else (False,)):
+            for b, s, o in ((0, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1)):
+                n += 1
+                db.add(GamePitch(game_pitch_id=n, game_id=1, pitch_sequence=n, inning=innings[batting][real],
+                                 is_our_team_batting=batting, is_pitch=True, pa_pitch_number=b + s + 1, balls_before=b,
+                                 strikes_before=s, outs_before=o, bases_before="000"))
+                if smartpark:
+                    db.flush()
+                    db.add(SmartParkPitch(import_id=1, game_id=1, game_pitch_id=n, inning=real))
+                rows.append({"game_id": "1", "log_id": str(1000 + n), "inning": f"{'Bot' if batting else 'Top'} {real}",
+                             "count": f"{b}-{s}", "outs": str(o), "bases": "Empty", "pitcher_name": "A B",
+                             "pitcher_team": "Metro State" if batting else "Pittsburg State University"})
+                truth[1000 + n] = n
+    db.commit()
+    recs = build_records(rows, day, "Metro State")
+    report = link(db, recs, day, "Metro State")
+    assert report["pitches_linked"] == len(rows)
+    assert {r["awre_log_id"]: r["game_pitch_id"] for r in recs} == truth
+
+
+def test_link_half_inning_games():
+    """Live-charted games count half-innings; AWRE counts real innings."""
+    _link_game({False: {i: 2 * i - 1 for i in range(1, 10)}, True: {i: 2 * i for i in range(1, 10)}}, True)
+    _link_game({False: {i: 2 * i - 1 for i in range(1, 10)}}, False)      # only our pitching charted
+
+
+def test_link_spring_2026_real_innings():
+    """The imported spring 2026 games store real innings, PSU pitching only."""
+    _link_game({False: {i: i for i in range(1, 10)}}, False)
+
+
+def test_link_smartpark_file_inning_wins():
+    """A half ended early with the same side batting again shifts GBO's half count; the file's inning doesn't move."""
+    off = lambda i: 1 if i > 4 else 0
+    _link_game({False: {i: 2 * i - 1 + off(i) for i in range(1, 10)}, True: {i: 2 * i + off(i) for i in range(1, 10)}},
+               True, smartpark=True)
+
+
+def test_relink_clears_a_link_that_no_longer_holds():
+    from services.video_timing_import import link
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import models
+    eng = create_engine("sqlite://")
+    models.Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    day = date(2027, 2, 12)
+    db.add(models.Game(game_id=1, game_date=day, opponent_name="Metro State", is_intrasquad=False, created_by_user_id=1))
+    db.commit()
+    recs = [{"awre_log_id": 1, "is_our_pitcher": True, "pitcher_name": "A B", "inning_number": 1,
+             "balls_before": 0, "strikes_before": 0, "outs_before": 0}]
+    link(db, recs, day)
+    assert recs[0]["game_pitch_id"] is None and recs[0]["game_id"] == 1

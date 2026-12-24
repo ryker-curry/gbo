@@ -5,7 +5,7 @@ Input: gbo-tracker's output/<game>/delivery.csv (one row per AWRE pitch clip).
 For each pitch:
   - links the PSU pitcher by name (AWRE "First Last" -> players.first/last),
   - links the GBO game by date (+ opponent when given) and the GBO pitch by
-    walking the half-inning's pitches in order and matching the count,
+    lining up the half-inning's pitches in order by count and outs,
   - applies the Nov 27 2026 accuracy rules: windup pitches keep release only
     (for tempo); stretch pitches keep hold / first move / time to release /
     time to plate. Script-flagged pitches go to the review queue.
@@ -18,7 +18,7 @@ numbers nobody has checked never count.
 import csv
 from datetime import datetime
 
-from models import Game, GamePitch, Player, VideoPitchTiming
+from models import Game, GamePitch, Player, SmartParkPitch, VideoPitchTiming
 
 OUR_TEAM = "Pittsburg State University"
 MODEL_VERSION = "tracker-2026-11-27"
@@ -45,19 +45,57 @@ def parse_rows(path):
         return list(csv.DictReader(fh))
 
 
-def align_counts(awre, gbo, lookahead=3):
+def align_counts(awre, gbo):
     """Pair AWRE pitches with GBO pitches of the same half-inning, in order.
-    awre / gbo: lists of (key, balls, strikes). A pair is made when the counts
-    agree within `lookahead` pitches of where the GBO list currently is.
+    awre / gbo: lists of (key, balls, strikes) or (key, balls, strikes, outs).
+    Lines up the whole half-inning at once (Dec 24 2026), so a pitch missing on
+    either side doesn't knock the ones after it off: a pair must have the same
+    count, and pairs with the same outs are preferred.
     Returns {awre_key: gbo_key}."""
-    out, j = {}, 0
-    for ak, ab, as_ in awre:
-        for k in range(j, min(j + lookahead + 1, len(gbo))):
-            gk, gb, gs = gbo[k]
-            if gb == ab and gs == as_:
-                out[ak] = gk
-                j = k + 1
-                break
+    def score(a, g):
+        if tuple(a[1:3]) != tuple(g[1:3]):
+            return 0
+        ao, go = (a[3] if len(a) > 3 else None), (g[3] if len(g) > 3 else None)
+        return 3 if ao is None or go is None or ao == go else 1
+
+    n, m = len(awre), len(gbo)
+    best = [[0] * (m + 1) for _ in range(n + 1)]     # best[i][j] = best total for awre[i:], gbo[j:]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            sc = score(awre[i], gbo[j])
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], sc + best[i + 1][j + 1] if sc else 0)
+    out, i, j = {}, 0, 0
+    while i < n and j < m:
+        sc = score(awre[i], gbo[j])
+        if sc and best[i][j] == sc + best[i + 1][j + 1]:
+            out[awre[i][0]] = gbo[j][0]
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return out
+
+
+def real_innings(pitches, file_innings=None):
+    """{game_pitch_id: real inning (1..9)} for one game's GamePitch rows (Dec 24 2026).
+    GamePitch.inning means two different things:
+      - games charted live or imported from SmartPark count HALF-innings
+        (1 = top 1st, 2 = bottom 1st, 3 = top 2nd...)
+      - the imported spring 2026 games (PSU pitching only) hold real innings
+    file_innings: {game_pitch_id: real inning} from the SmartPark file, which wins.
+    Otherwise it's a half-inning count when both teams' at-bats are in the game,
+    or when one team's innings only ever go up by twos (1, 3, 5...)."""
+    file_innings = file_innings or {}
+    sides = {p.is_our_team_batting is True for p in pitches}
+    nums = {p.inning for p in pitches if p.inning is not None}
+    halves = len(sides) == 2 or (len(nums) > 1 and len({n % 2 for n in nums}) == 1)
+    out = {}
+    for p in pitches:
+        real = file_innings.get(p.game_pitch_id)
+        if real is None and p.inning is not None:
+            real = (p.inning + 1) // 2 if halves else p.inning
+        out[p.game_pitch_id] = real
     return out
 
 
@@ -166,12 +204,19 @@ def link(db, recs, game_date, opponent=None):
 
     gps = (db.query(GamePitch).filter(GamePitch.game_id == game.game_id)
            .order_by(GamePitch.inning, GamePitch.pitch_sequence).all())
+    file_innings = dict(db.query(SmartParkPitch.game_pitch_id, SmartParkPitch.inning)
+                        .filter(SmartParkPitch.game_id == game.game_id, SmartParkPitch.inning.isnot(None)).all())
+    inning_of = real_innings(gps, file_innings)
+    for r in recs:
+        r["game_pitch_id"] = None        # set, not left out: a re-import must clear a link that no longer holds
     for ours in (True, False):
         side = [g for g in gps if (g.is_our_team_batting is not True) == ours and g.is_pitch is not False]
         mine = [r for r in recs if r["is_our_pitcher"] == ours]
         for inn in sorted({r["inning_number"] for r in mine if r["inning_number"]}):
-            a = [(r["awre_log_id"], r["balls_before"], r["strikes_before"]) for r in mine if r["inning_number"] == inn]
-            g = [(x.game_pitch_id, x.balls_before, x.strikes_before) for x in side if x.inning == inn]
+            a = [(r["awre_log_id"], r["balls_before"], r["strikes_before"], r.get("outs_before"))
+                 for r in mine if r["inning_number"] == inn]
+            g = [(x.game_pitch_id, x.balls_before, x.strikes_before, x.outs_before)
+                 for x in side if inning_of[x.game_pitch_id] == inn]
             pairs = align_counts(a, g)
             for r in mine:
                 if r["awre_log_id"] in pairs:
