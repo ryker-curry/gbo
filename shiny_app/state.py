@@ -76,6 +76,21 @@ class AppState:
         mirrors the original app.py's account_not_set_up_page state."""
         return self.auth_user() is not None and self.role_name() is None
 
+    def sees_full_roster(self) -> bool:
+        """Who sees every player on the pages under "Players" (Roster, Player
+        Profile, Pitcher/Hitter Deep Dive, Arsenal Comparison). Dec 29 2026,
+        Ryker: every coach, pitching or hitting, sees the whole roster there.
+        Bullpen Dashboard follows it too (linked from Player Profile).
+        Other pages (IDP, assignments, bullpen entry...) still use
+        can_view_all_players, so a Coach keeps to assigned players on those."""
+        return bool(self.can_view_all_players()) or self.role_name() == "Coach"
+
+    def can_edit_player_data(self) -> bool:
+        """Who can change a player's data from the pages under "Players"
+        (college seasons, arsenal targets, pitch labels, one-click IDP goals).
+        Dec 29 2026, Ryker: Administrator only; everyone else views."""
+        return self.role_name() == "Administrator"
+
     def reset(self):
         """Clear everything back to logged-out state (used on logout)."""
         self.auth_user.set(None)

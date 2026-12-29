@@ -13,7 +13,8 @@ existing "Player setup" page (modules/players.py) -- the "Add player"
 button here just jumps there.
 
 Permissions: same rule as Assessments -- everyone with
-can_view_all_players sees the whole roster; other staff see only their
+can_view_all_players, plus every Coach (app_state.sees_full_roster(),
+Dec 2026), sees the whole roster; anyone else sees only their
 StaffPlayerAssignment players.
 """
 
@@ -147,7 +148,7 @@ def roster_server(input, output, session, app_state):
         db = get_session()
         try:
             q = db.query(Player).options(joinedload(Player.player_position), joinedload(Player.player_class), joinedload(Player.status))
-            if not app_state.can_view_all_players():
+            if not app_state.sees_full_roster():
                 ids = [a.player_id for a in db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()]
                 q = q.filter(Player.player_id.in_(ids))
             players = q.order_by(Player.last_name, Player.first_name).all()
@@ -219,7 +220,7 @@ def roster_server(input, output, session, app_state):
         n_inj = sum(1 for r in rows if r["player"].status is not None and r["player"].status.status_name in ("Injured", "Medical Hold"))
         n_flag = sum(1 for r in rows if r["flag"] == ui_helpers.STATUS_FLAG)
         stats_mode = stats_only.applies(app_state.role_name())   # Dec 2026: no Player setup / flags
-        actions = [ui.input_action_button("go_setup", "Add or edit player", class_="btn-primary")] if not stats_mode and (app_state.can_edit_assessments() or app_state.role_name() in ("Administrator", "Head Coach", "Coach")) else []
+        actions = [ui.input_action_button("go_setup", "Add or edit player", class_="btn-primary")] if app_state.can_edit_player_data() else []
         season_label = _selected_season() or None
         season_note = f" · Viewing {season_label} (historical)" if season_label and season_label != current_season_label() else ""
         flags_note = "" if stats_mode else f" · {n_flag} priority flags"
@@ -234,7 +235,7 @@ def roster_server(input, output, session, app_state):
     def table():
         rows = _players()
         if not rows:
-            return ui_helpers.card(ui_helpers.empty_state("No players on the roster yet. Add one from Player setup."))
+            return ui_helpers.card(ui_helpers.empty_state("No players on the roster yet."))
         pos_f, st_f, fl_f, sort = input.pos(), input.status(), input.flag(), input.sort()
         # Dec 2026, Ryker: stats-only mode (stats_only.py) -- no flag /
         # category / last-test columns or filters, alphabetical.

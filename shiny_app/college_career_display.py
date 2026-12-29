@@ -109,8 +109,9 @@ def register(input, output, session, app_state, profile_pid):
     """Call from player_profile_server. profile_pid(db) -> shown player id."""
     _tick = reactive.Value(0)
 
-    def _staff():
-        return app_state.is_authenticated() and app_state.role_name() != "Player"
+    def _can_edit():
+        # Dec 29 2026, Ryker: Administrator only (was every staff role).
+        return app_state.is_authenticated() and app_state.can_edit_player_data()
 
     @render.ui
     def college_career_tab():
@@ -126,11 +127,11 @@ def register(input, output, session, app_state, profile_pid):
             rows = db.query(CollegeSeasonStat).filter(CollegeSeasonStat.player_id == pid).all()
             sections = career_sections(db, pid)
             if not sections:
-                sections = [ui_helpers.empty_state("No college seasons on file yet." + (" Add one below." if _staff() else ""))]
+                sections = [ui_helpers.empty_state("No college seasons on file yet." + (" Add one below." if _can_edit() else ""))]
             intro = ui.p("Official season stats from Pitt State and the schools he played at before. "
                          "Fall ball is in Season Stats (charted in GBO).", class_="text-muted small")
             editor = None
-            if _staff():
+            if _can_edit():
                 choices = {NEW: "+ New season"}
                 for r in sorted(rows, key=lambda r: (r.season_year, r.school, r.side)):
                     choices[str(r.college_season_stat_id)] = f"{r.season_year} {r.school} ({r.side})"
@@ -155,7 +156,7 @@ def register(input, output, session, app_state, profile_pid):
 
     @render.ui
     def cc_form():
-        if not _staff():
+        if not _can_edit():
             return None
         req("cc_pick" in input)
         side_sel = input.cc_side() if "cc_side" in input else None
@@ -199,7 +200,7 @@ def register(input, output, session, app_state, profile_pid):
     @reactive.effect
     @reactive.event(input.cc_save)
     def _save():
-        if not _staff():
+        if not _can_edit():
             return
         db = get_session()
         try:
@@ -246,7 +247,7 @@ def register(input, output, session, app_state, profile_pid):
     @reactive.effect
     @reactive.event(input.cc_delete)
     def _delete():
-        if not _staff():
+        if not _can_edit():
             return
         db = get_session()
         try:

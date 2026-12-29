@@ -287,6 +287,7 @@ hr { border-color: var(--gbo-border); opacity: 1; }
 .gbo-side-more > summary::after { content: ""; margin-left: auto; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
 .gbo-side-more[open] > summary::after { transform: rotate(45deg); }
 .gbo-side-more[open] > .gbo-side-link:not(summary) { padding-left: 18px; }
+.gbo-side-more > .gbo-side-group { padding-left: 18px; color: var(--gbo-text-muted); }
 /* Oct 2026: Player Profile hub -- "Go to" buttons, recent games, back bar */
 .gbo-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 16px; }
 .gbo-jump-lbl { font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--gbo-text-muted); margin-right: 4px; }

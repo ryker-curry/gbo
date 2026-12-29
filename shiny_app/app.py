@@ -669,10 +669,10 @@ def _sidebar(app_state, sections):
         # checklist + analysis tabs) under Analytics; "About" is guest-only.
         nav_groups = [(g, [k for k in keys if k != "research_project"] + (["research_project"] if g == "Analytics" else []))
                       for g, keys in _NAV_GROUPS]
-    # Oct 2026, Ryker: staff other than Administrator get a short sidebar
+    # Oct 2026, Ryker: staff (and Administrator, Dec 2026) get a short sidebar
     # (nav.SIMPLE_SIDEBAR) -- everything else they can open is folded into
     # a collapsed "More tools" group at the bottom.
-    core = nav.simple_sidebar_groups(app_state.role_name())
+    core = nav.simple_sidebar_groups(app_state.role_name(), app_state.coach_specialty())
     if core is not None:
         if app_state.is_guest() and "research_project" in pages_by_key:
             # Dec 2026: guest "view as Pitcher/Hitter" lands on My Profile like
@@ -683,10 +683,18 @@ def _sidebar(app_state, sections):
             items = [pages_by_key[k] for k in keys if k in pages_by_key and k not in placed]
             if items:
                 groups.append((gtitle, items)); placed.update(p.key for p in items)
-        more = []
+        more, more_heads = [], {}   # more_heads: page key -> heading shown above it
         for _g, keys in nav_groups:
-            more += [pages_by_key[k] for k in keys if k in pages_by_key and k not in placed and k not in {p.key for p in more}]
-        more += [p for k, p in pages_by_key.items() if k not in placed and p not in more]
+            new = [pages_by_key[k] for k in keys if k in pages_by_key and k not in placed and k not in {p.key for p in more}]
+            if new:
+                more_heads[new[0].key] = _g
+                more += new
+        rest = [p for k, p in pages_by_key.items() if k not in placed and p not in more]
+        if rest:
+            more_heads[rest[0].key] = "Other"
+            more += rest
+        if len(more) <= 6:
+            more_heads = {}   # short list: headings would only add clutter
         if more:
             groups.append((nav.MORE_TOOLS, more))
     else:
@@ -706,6 +714,8 @@ def _sidebar(app_state, sections):
             if first_title is None:
                 first_title = page.title
             label = _NAV_LABELS.get(page.key, page.title)
+            if gtitle == nav.MORE_TOOLS and page.key in more_heads:
+                buttons.append(ui.div(more_heads[page.key], class_="gbo-side-group"))
             buttons.append(ui.tags.button(_icon(page.key), ui.span(label), class_="gbo-side-link" + (" active" if page.title == first_title else ""), type="button", **{"data-title": page.title}))
         if gtitle == nav.MORE_TOOLS:
             links.append(ui.tags.details(

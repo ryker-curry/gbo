@@ -2,8 +2,8 @@
 GBO -- Player Management module.
 
 Direct port of pages/players.py -- roster list with search/filter/sort +
-CSV export, add/edit form (all staff roles can add/edit, per Ryker's
-decision), pitch arsenal management for pitchers, and a guarded delete
+CSV export, add/edit form (Administrator only since Dec 29 2026, per
+Ryker's decision), pitch arsenal management for pitchers, and a guarded delete
 (blocked if the player has real data attached).
 
 Sept 2026 bug fix: the original's related-record check (assessments,
@@ -481,6 +481,8 @@ def players_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.save_player_btn)
     def _save_player():
+        if not app_state.can_edit_player_data():   # Administrator only (Dec 2026)
+            return
         db = get_session()
         try:
             _, assigned_ids = _visible_players(db)
@@ -679,6 +681,8 @@ def players_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.save_arsenal_btn)
     def _save_arsenal():
+        if not app_state.can_edit_player_data():   # Administrator only (Dec 2026)
+            return
         selected_id = input.player_select()
         if not selected_id:
             return
@@ -804,6 +808,8 @@ def players_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.delete_player_btn)
     def _delete_player():
+        if not app_state.can_edit_player_data():   # Administrator only (Dec 2026)
+            return
         if not (input.confirm_delete_player() if "confirm_delete_player" in input else False):
             return
         delete_player_id = input.delete_player_select()

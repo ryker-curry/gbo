@@ -57,7 +57,7 @@ def arsenal_comparison_server(input, output, session, app_state):
         return app_state.is_authenticated() and app_state.role_name() in STAFF_ROLES
 
     def _visible_ids(db):
-        if app_state.can_view_all_players():
+        if app_state.sees_full_roster():
             return None
         return {a.player_id for a in db.query(StaffPlayerAssignment)
                 .filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()}

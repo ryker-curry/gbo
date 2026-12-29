@@ -14,7 +14,7 @@ view below.
 
 Self-scoping, same pattern as pitcher_profile.py/player_profile.py: a
 staff role sees a player picker (scoped to assigned players unless
-can_view_all_players); a "Player" role always sees their own linked
+sees_full_roster()); a "Player" role always sees their own linked
 player, no picker, and gets nothing if that player IS a pitcher (pure
 pitchers don't get a Hitter Profile -- mirrors My Bullpens/My Hitting's
 existing is_pitcher split). A two-way player who bats and pitches only
@@ -266,7 +266,7 @@ def hitter_profile_server(input, output, session, app_state):
 
     def _visible_hitters(db):
         q = db.query(Player).filter(Player.is_pitcher.is_(False))
-        if not app_state.can_view_all_players():
+        if not app_state.sees_full_roster():
             ids = [a.player_id for a in db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()]
             q = q.filter(Player.player_id.in_(ids))
         return q.filter(Player.active.is_(True)).order_by(Player.last_name, Player.first_name).all()

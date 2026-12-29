@@ -51,6 +51,7 @@ from game_stats import compute_pitching_line, get_pitching_extras_for_pitches
 from assessment_history import assessment_history_query, assessment_history_rows
 from pitch_type_config import FASTBALL_TYPES
 import bucket_display
+import nav
 import profile_links
 import college_career_display
 import career_development_display
@@ -137,7 +138,7 @@ def player_profile_server(input, output, session, app_state):
         q = db.query(Player).options(joinedload(Player.player_position), joinedload(Player.player_class), joinedload(Player.status))
         if app_state.role_name() == "Player":
             return q.filter(Player.player_id == app_state.player_id()).all() if hasattr(app_state, "player_id") else []
-        if not app_state.can_view_all_players():
+        if not app_state.sees_full_roster():
             ids = [a.player_id for a in db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()]
             q = q.filter(Player.player_id.in_(ids))
         return q.filter(Player.active.is_(True)).order_by(Player.last_name, Player.first_name).all()
@@ -214,6 +215,15 @@ def player_profile_server(input, output, session, app_state):
     def _go_bullpen():
         ui.update_navs("main_nav", selected="Bullpen Dashboard", session=session.root_scope())
 
+    def _bullpen_btn(btn_id, label):
+        """Bullpen Dashboard button, only for logins that have that page
+        (hitting coaches don't -- it would go nowhere)."""
+        keys = {pg.key for s in nav.build_nav_sections(app_state.role_name(), app_state.coach_specialty(),
+                                                       app_state.is_pitcher()) for pg in s.pages}
+        if "bullpen_dashboard" not in keys:
+            return None
+        return ui.input_action_button(btn_id, label, class_="btn-outline-light btn-sm")
+
     @render.ui
     def body():
         if not app_state.is_authenticated():
@@ -233,7 +243,7 @@ def player_profile_server(input, output, session, app_state):
             if pid is None:
                 players = _visible_players(db)
                 if not players:
-                    return ui_helpers.card(ui_helpers.empty_state("No players to show. Add players from Player setup."))
+                    return ui_helpers.card(ui_helpers.empty_state("No players to show yet."))
                 pid = players[0].player_id
             p = db.query(Player).options(joinedload(Player.player_position), joinedload(Player.player_class), joinedload(Player.status)).filter(Player.player_id == pid).first()
             if p is None:
@@ -491,7 +501,7 @@ def player_profile_server(input, output, session, app_state):
                      "risk, and whether fixing the limiter has paid off. Staff only.", class_="text-muted small"),
                 cd.strengths_card(doms),
                 _ladder_html(db, pid),
-                cd.idp_buttons(weak, specs, "comp_idp"),
+                cd.idp_buttons(weak, specs, "comp_idp") if app_state.can_edit_player_data() else None,
                 cd.velo_card(pid, data["model"], data["velo"].get(pid)),
                 cd.flags_card(fl),
                 cd.delivery_card(dl["drifts"].get(pid, {}), dl["el"].get(pid, (None, None)), dl["staff"], rg, dfl),
@@ -702,7 +712,7 @@ def player_profile_server(input, output, session, app_state):
             prof, raw = aa.load_full(db, pid)
             _pl = db.query(Player).filter(Player.player_id == pid).first()
             is_p = bool(_pl.is_pitcher) if _pl is not None else True
-            spec = aa.goal_spec(pid, raw, prof) if app_state.role_name() != "Player" else None
+            spec = aa.goal_spec(pid, raw, prof) if app_state.can_edit_player_data() else None
             _arch_ctx.set({"pid": pid, "spec": spec})
             btn = None
             if spec and aa.open_goal(db, pid, spec["test"]) is not None:
@@ -726,7 +736,7 @@ def player_profile_server(input, output, session, app_state):
         """IDP goal on his biggest archetype opportunity (Oct 2026)."""
         ctx = _arch_ctx.get()
         sp = ctx.get("spec")
-        if not sp or app_state.role_name() == "Player":
+        if not sp or not app_state.can_edit_player_data():
             return
         from analytics import athlete_archetype as aa
         db = get_session()
@@ -756,7 +766,7 @@ def player_profile_server(input, output, session, app_state):
     def _make_idp_goal(i):
         ctx = _comp_ctx.get()
         weak = ctx.get("weak") or []
-        if i >= len(weak) or app_state.role_name() == "Player":
+        if i >= len(weak) or not app_state.can_edit_player_data():
             return
         dom = weak[i]
         sp = (ctx.get("specs") or {}).get(dom)
@@ -852,7 +862,7 @@ def player_profile_server(input, output, session, app_state):
         if summ:
             latest_pen = ui_helpers.card(
                 ui.div(ui_helpers.kpi_tile("Pitches", summ["total_pitches"]), ui_helpers.kpi_tile("Avg velo", f"{summ['avg_velocity']:.1f}" if summ["avg_velocity"] else "—", unit="mph"), ui_helpers.kpi_tile("Avg spin", f"{summ['avg_spin_rate']:,.0f}" if summ["avg_spin_rate"] else "—", unit="rpm"), class_="gbo-kpi-row", style="margin-bottom:8px;"),
-                ui.input_action_button("go_bullpen", "Open bullpen dashboard", class_="btn-outline-light btn-sm"),
+                _bullpen_btn("go_bullpen", "Open bullpen dashboard"),
                 title="Latest bullpen", right=bullpen.session_date.strftime("%b %d") + (f" · {bullpen.bullpen_type.type_name}" if bullpen.bullpen_type else ""),
             )
         open_goals = [g for g in goals if not (g.status and g.status.status_name == "Completed")][:4]
@@ -878,7 +888,7 @@ def player_profile_server(input, output, session, app_state):
 
     def _pitching_tab(p, bullpen, pitches, summ, n_bullpens, game_pitches, game_season_label, game_pitching_extras=(0, 0, 0)):
         if not p.is_pitcher and not pitches and not game_pitches:
-            return ui_helpers.card(ui_helpers.empty_state("Not flagged as a pitcher. Mark the player as a pitcher in Player setup to track pitching here."))
+            return ui_helpers.card(ui_helpers.empty_state("Not flagged as a pitcher. An administrator can mark him as a pitcher in Player setup."))
 
         sections = []
 
@@ -920,7 +930,7 @@ def player_profile_server(input, output, session, app_state):
                                   ui.tags.tbody(*[ui.tags.tr(*[ui.tags.td(_fmt(r.get(c)), class_=("text-end gbo-num" if i else ""), style=("font-family:var(--gbo-mono);" if i else "")) for i, c in enumerate(cols)]) for r in rows]), class_="table")
             sections.append(ui.div(
                 ui.div(ui_helpers.kpi_tile("Sessions", n_bullpens), ui_helpers.kpi_tile("Pitches (latest)", summ["total_pitches"]), ui_helpers.kpi_tile("Avg velo", f"{summ['avg_velocity']:.1f}" if summ["avg_velocity"] else "—", unit="mph"), ui_helpers.kpi_tile("Max velo", f"{summ['max_velocity']:.1f}" if summ["max_velocity"] else "—", unit="mph"), ui_helpers.kpi_tile("Avg spin", f"{summ['avg_spin_rate']:,.0f}" if summ["avg_spin_rate"] else "—", unit="rpm"), class_="gbo-kpi-row", style="margin-top:16px;"),
-                ui_helpers.card(ui.div(table, class_="table-responsive"), ui.div(ui.input_action_button("go_bullpen2", "Open bullpen dashboard for charts", class_="btn-outline-light btn-sm"), style="margin-top:12px;"), title="Latest bullpen session by pitch type", right=bullpen.session_date.strftime("%b %d, %Y")),
+                ui_helpers.card(ui.div(table, class_="table-responsive"), ui.div(_bullpen_btn("go_bullpen2", "Open bullpen dashboard for charts"), style="margin-top:12px;"), title="Latest bullpen session by pitch type", right=bullpen.session_date.strftime("%b %d, %Y")),
             ))
         elif not game_pitches:
             # Neither game nor bullpen pitching data at all -- covered by

@@ -52,7 +52,8 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
         pd_pages = [
             NavPage("roster", "Roster", "people"),
             NavPage("player_profile", "Player Profile", "person-badge"),
-            NavPage("players", "Player setup", "person"),
+            # Dec 29 2026, Ryker: adding / editing players is Administrator only.
+            *([NavPage("players", "Player setup", "person")] if role_name == "Administrator" else []),
             NavPage("assessments", "Assessments", "clipboard-check"),
             NavPage("assessment_import", "Import Assessments", "upload"),
             # Nov 2026, Ryker: VALD ForceDecks / ForceFrame exports -- display only.
@@ -293,68 +294,96 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
 
 # ---------------------------------------------------------------------------
 # Simplified staff sidebar (Oct 2026, Ryker: "simplify the sidebar for coach
-# view to only see what matters to them"). Every staff role except
-# Administrator sees only its everyday pages up top; the rest of what
+# view to only see what matters to them"). Every staff role
+# (Administrator too since Dec 29 2026) sees only its everyday pages up top; the rest of what
 # build_nav_sections() allows goes into one collapsed "More tools" group.
 # This only regroups -- it never adds a page the role can't already open
 # (a key missing from build_nav_sections() is simply skipped).
 # ---------------------------------------------------------------------------
-_COACH_CORE = [
-    ("Home", ["dashboard", "how_to_read"]),
-    ("Players", ["roster", "player_profile", "exit_report", "player_types", "arm_care"]),  # Recovery Board sits under More tools for coaches (13-page cap)
-    ("Games", ["team_game_report", "pitch_cards", "advance_scouting"]),
-    ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard", "analytics"]),
+# Dec 29 2026, Ryker: these are the lists once stats-only mode is OFF -- the
+# same short, coach-type-tailored lists as stats_only.py, plus the
+# development pages. Keep the two in step.
+_ALL_STATS = ("Stats", ["analytics", "pitching_leaderboard", "hitting_leaderboard"])
+HEAD_COACH_SIDEBAR = [   # also a Coach tagged Both or with no specialty
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile"]),
+    ("Development", ["idp", "arm_care"]),
+    ("Games", ["team_game_report", "advance_scouting"]),
+    _ALL_STATS,
 ]
+PITCHING_COACH_SIDEBAR = [
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile", "pitcher_profile"]),
+    ("Development", ["idp", "arm_care"]),
+    ("Games", ["team_game_report", "advance_scouting", "pitch_cards"]),
+    ("Stats", ["analytics", "pitching_leaderboard"]),
+]
+HITTING_COACH_SIDEBAR = [
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile", "hitter_profile", "bp_score"]),
+    ("Development", ["idp"]),
+    ("Games", ["team_game_report", "advance_scouting"]),
+    ("Stats", ["analytics", "hitting_leaderboard"]),
+]
+COACH_SIDEBARS = {"Pitching": PITCHING_COACH_SIDEBAR, "Hitting": HITTING_COACH_SIDEBAR}
 SIMPLE_SIDEBAR = {
-    "Head Coach": _COACH_CORE,
-    "Coach": _COACH_CORE,
+    "Head Coach": HEAD_COACH_SIDEBAR,
+    "Coach": HEAD_COACH_SIDEBAR,
     "Strength Coach": [
-        ("Home", ["dashboard", "how_to_read"]),
+        ("Home", ["dashboard"]),
         ("Players", ["roster", "player_profile", "arm_care", "recovery_board"]),
         ("Training", ["assessments", "athlete_performance", "training_routines", "player_assignments", "team_schedule"]),
     ],
     "Athletic Trainer": [
-        ("Home", ["dashboard", "how_to_read"]),
+        ("Home", ["dashboard"]),
         ("Players", ["roster", "player_profile", "arm_care", "recovery_board"]),
         ("Care", ["assessments", "team_schedule"]),
     ],
     "Sports Scientist": [
-        ("Home", ["dashboard", "how_to_read"]),
+        ("Home", ["dashboard"]),
         ("Players", ["roster", "player_profile", "recovery_board"]),
-        ("Analysis", ["assessments", "athlete_performance", "staff_compensation", "research_project", "analytics"]),
+        ("Analysis", ["assessments", "athlete_performance", "research_project", "analytics"]),
     ],
     "Data Analyst": [
-        ("Home", ["dashboard", "how_to_read"]),
+        ("Home", ["dashboard"]),
         ("Players", ["roster", "player_profile"]),
         ("Games", ["game_tracking", "data_health", "team_game_report"]),
-        ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard", "analytics"]),
+        _ALL_STATS,
     ],
     "Video Coordinator": [
-        ("Home", ["dashboard", "how_to_read"]),
+        ("Home", ["dashboard"]),
         ("Video", ["video_import"]),
         ("Games", ["game_tracking", "team_game_report"]),
     ],
 }
 MORE_TOOLS = "More tools"
 
+# Dec 29 2026, Ryker: Administrator gets a short list too; the other pages
+# sit in More tools under small headings.
+ADMIN_SIDEBAR = [
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile", "players"]),
+    ("Games", ["game_tracking", "team_game_report", "advance_scouting"]),
+    ("Stats", ["analytics", "pitching_leaderboard", "hitting_leaderboard"]),
+    ("Admin", ["user_management", "data_health"]),
+]
+
 # Dec 2026, Ryker: the player sidebar. First page = landing page, so players
 # open on My Profile. Scouting Reports get their own spot. Anything a
 # player can open that isn't listed lands in "More tools".
 PLAYER_SIDEBAR = [
     ("Home", ["dashboard"]),   # Dec 20 2026: players land on their dashboard
-    ("Me", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "player_stats",
-            "player_development", "player_video", "player_bullpens", "player_schedule"]),
-    ("Games", ["pitcher_game_report", "hitter_game_report", "pitcher_meeting_report", "hitter_meeting_report",
-               "weekly_report", "exit_report"]),
+    ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "bp_score"]),
+    ("Development", ["player_development", "player_stats", "player_schedule"]),
+    ("Games", ["pitcher_game_report", "hitter_game_report", "player_bullpens"]),
     ("Scouting", ["advance_scouting"]),
     ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard"]),
-    ("Help", ["how_to_read"]),
 ]
 
 
-def simple_sidebar_groups(role_name):
+def simple_sidebar_groups(role_name, coach_specialty=None):
     """Core (group, keys) list for a role, or None = full sidebar
-    (Administrator, Player, unknown roles). In stats-only mode
+    (guest demo staff view, unknown roles). In stats-only mode
     (stats_only.py) every role but Administrator -- Player included --
     gets the stats sidebar instead."""
     try:
@@ -366,9 +395,19 @@ def simple_sidebar_groups(role_name):
     try:
         import stats_only
         if stats_only.applies(role_name):
-            return stats_only.sidebar_groups(role_name)
+            return stats_only.sidebar_groups(role_name, coach_specialty)
     except ImportError:
         pass
+    if role_name == "Administrator":
+        try:
+            import database
+            if database.in_guest_demo():
+                return None   # the demo shows every page in its groups
+        except ImportError:
+            pass
+        return ADMIN_SIDEBAR
     if role_name == "Player":
         return PLAYER_SIDEBAR
+    if role_name == "Coach" and coach_specialty in COACH_SIDEBARS:
+        return COACH_SIDEBARS[coach_specialty]
     return SIMPLE_SIDEBAR.get(role_name)

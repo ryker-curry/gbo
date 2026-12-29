@@ -49,7 +49,7 @@ this tab focused on release/movement/spin mechanics rather than
 location (which already has its own tab).
 
 Self-scoping, same pattern as player_profile.py: a staff role sees a
-player picker (scoped to assigned players unless can_view_all_players);
+player picker (scoped to assigned players unless sees_full_roster());
 a "Player" role always sees their own linked player, no picker, and
 gets nothing at all if that player isn't a pitcher (see hitter_profile.py
 for that mirror case). Both cases render the exact same page body
@@ -686,7 +686,7 @@ def pitcher_profile_server(input, output, session, app_state):
 
     def _visible_pitchers(db):
         q = db.query(Player).filter(Player.is_pitcher.is_(True))
-        if not app_state.can_view_all_players():
+        if not app_state.sees_full_roster():
             ids = [a.player_id for a in db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()]
             q = q.filter(Player.player_id.in_(ids))
         active = q.filter(Player.active.is_(True)).order_by(Player.last_name, Player.first_name).all()
@@ -4376,7 +4376,7 @@ def pitcher_profile_server(input, output, session, app_state):
     # Arsenal Plan (Oct 2026, Ryker sent Paradigm's REAPER thread: "build
     # it"). Keep / tune / add, built off his own fastball and arm slot --
     # see analytics/arsenal_plan.py for the rules and their limits.
-    # Players see it; FS_SWITCH_ROLES can save their own target shapes.
+    # Players see it; only an Administrator can save custom target shapes (Dec 2026).
     # -------------------------------------------------------------------
     _ap_tick = reactive.Value(0)
 
@@ -4502,7 +4502,7 @@ def pitcher_profile_server(input, output, session, app_state):
                 ui.hr(),
                 ui.h5("Arsenal Plan", class_="gbo-section-title"),
                 ui.p("What to keep, what to tune, and what to add -- built off his own fastball shape and arm slot "
-                     "with standard pitch-design rules. Targets are starting points; coaches can save their own. "
+                     "with standard pitch-design rules. Targets are starting points; an administrator can save custom ones. "
                      "Ride = how much the pitch holds up (inches), run = sideways movement (+ toward his arm side).",
                      class_="text-muted small"),
                 controls,
@@ -4587,7 +4587,7 @@ def pitcher_profile_server(input, output, session, app_state):
                      class_="text-muted small mt-2"),
                 output_widget("pp_ap_progress"),
             ]
-            if app_state.role_name() in FS_SWITCH_ROLES:
+            if app_state.can_edit_player_data():
                 fam_choices = {k: v for k, v in arsenal_plan.NAMES.items()}
                 children.append(ui_helpers.card(
                     ui.layout_columns(
@@ -4603,7 +4603,7 @@ def pitcher_profile_server(input, output, session, app_state):
                     ),
                     ui.p("Ride = induced vertical break; run is + toward his arm side, - toward his glove side (inches).",
                          class_="text-muted small", style="margin-top:6px;"),
-                    title="Set a target (coaches)",
+                    title="Set a target",
                 ))
             return ui.div(*children)
         finally:
@@ -4611,7 +4611,7 @@ def pitcher_profile_server(input, output, session, app_state):
 
     @render.ui
     def pp_ap_fields():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return None
         req("pp_ap_family" in input)
         fam = input.pp_ap_family()
@@ -4633,7 +4633,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_ap_save)
     def _pp_ap_save():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         ivb, run = input.pp_ap_ivb(), input.pp_ap_run()
         if ivb is None or run is None:
@@ -4663,7 +4663,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_ap_reset)
     def _pp_ap_reset():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         db = get_session()
         try:
@@ -4724,7 +4724,6 @@ def pitcher_profile_server(input, output, session, app_state):
     # always about fastballs); honors the date range / game picker.
     # Bullpen readings are included (their labels feed Stuff+ too).
     # -------------------------------------------------------------------
-    FS_SWITCH_ROLES = ("Administrator", "Head Coach", "Coach", "Data Analyst")
     _fs_tick = reactive.Value(0)
 
     def _fs_data(db):
@@ -4772,7 +4771,7 @@ def pitcher_profile_server(input, output, session, app_state):
                 return None
             if res["mode"] == "none":
                 return ui.p("No Rapsodo-tracked fastballs (4-seam / 2-seam / Fastball) with movement data in this range yet.", class_="text-muted small")
-            can_switch = role in FS_SWITCH_ROLES
+            can_switch = app_state.can_edit_player_data()
             counts = " · ".join(f"{t}: {n}" for t, n in sorted(res["counts"].items()))
             if res["mode"] == "per_pitcher":
                 c4, c2 = res["centers"][fastball_shape.FOUR_SEAM], res["centers"][fastball_shape.TWO_SEAM]
@@ -4798,7 +4797,7 @@ def pitcher_profile_server(input, output, session, app_state):
                 ui.h5("Fastball Shape Check", class_="gbo-section-title"),
                 ui.p("Pitches are logged by grip. This flags Rapsodo-tracked pitches logged as fastballs that are really "
                      "off-speed (too slow or breaking the wrong way), and fastballs that move like his other fastball, "
-                     "so you can confirm and switch the label. " + mode_text, class_="text-muted small"),
+                     "so an administrator can confirm and switch the label. " + mode_text, class_="text-muted small"),
                 ui.p(f"Checked: {counts}", class_="text-muted small"),
                 output_widget("pp_fastball_shape_chart"),
             ]
@@ -5000,7 +4999,7 @@ def pitcher_profile_server(input, output, session, app_state):
                      "by its speed off his own fastball, arm-side run and ride (IVB). A pitch is flagged when it clearly "
                      "behaves like a different group than its label. Cutters can sit with fastballs or breaking balls and "
                      "splitters with changeups or breaking balls, so those aren't flagged for either. Pitches are logged by "
-                     f"grip -- nothing changes until you switch it. Group centers come from {src}: " + "; ".join(_c(g) for g in cen) + ".",
+                     f"grip -- nothing changes until an administrator switches it. Group centers come from {src}: " + "; ".join(_c(g) for g in cen) + ".",
                      class_="text-muted small"),
             ]
             staff = _ptc_staff_rows(db)
@@ -5013,7 +5012,7 @@ def pitcher_profile_server(input, output, session, app_state):
             children.append(ui.p(f"{player.first_name} {player.last_name}: {len(res['points'])} pitches checked, "
                                  f"{res['agree_pct']}% match their label." if res["agree_pct"] is not None else "", class_="small"))
             children.append(output_widget("pp_ptc_chart"))
-            can_switch = role in FS_SWITCH_ROLES
+            can_switch = app_state.can_edit_player_data()
             flags = res["flags"]
             if not flags:
                 children.append(ui_helpers.card(ui_helpers.empty_state("Every pitch behaves like its label. Nothing to switch.")))
@@ -5102,7 +5101,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_ptc_switch)
     def _pp_ptc_switch():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         selected = set(input.pp_ptc_select() or []) if "pp_ptc_select" in input else set()
         if not selected:
@@ -5125,7 +5124,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_ptc_undo)
     def _pp_ptc_undo():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         selected = [int(x) for x in (input.pp_ptc_undo_select() or [])] if "pp_ptc_undo_select" in input else []
         if not selected:
@@ -5145,7 +5144,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_fs_switch)
     def _pp_fs_switch():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         selected = set(input.pp_fs_select() or []) if "pp_fs_select" in input else set()
         if not selected:
@@ -5169,7 +5168,7 @@ def pitcher_profile_server(input, output, session, app_state):
     @reactive.effect
     @reactive.event(input.pp_fs_undo)
     def _pp_fs_undo():
-        if app_state.role_name() not in FS_SWITCH_ROLES:
+        if not app_state.can_edit_player_data():
             return
         selected = [int(x) for x in (input.pp_fs_undo_select() or [])] if "pp_fs_undo_select" in input else []
         if not selected:

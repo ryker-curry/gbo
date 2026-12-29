@@ -57,23 +57,51 @@ PLAYER_PAGES = [
 ]
 
 # Sidebar groups while stats-only is on (first page = landing page).
-STAFF_SIDEBAR = [
-    ("Stats", ["analytics", "pitching_leaderboard", "hitting_leaderboard"]),
-    ("Players", ["roster", "player_profile", "pitcher_profile", "hitter_profile", "arsenal_comparison", "bp_score"]),
-    ("Games", ["team_game_report", "pitcher_game_report", "pitcher_meeting_report",
-               "hitter_game_report", "hitter_meeting_report", "weekly_report", "bullpen_dashboard"]),
-    ("Scouting", ["advance_scouting", "opponent_pitchers", "pitch_cards", "scoring_chances", "running_game"]),
-    ("Help", ["research_project", "how_to_read"]),
+# Dec 29 2026, Ryker: "simplify things" -- short lists, tailored by coach
+# type. Any page a role can open that isn't listed here goes into the
+# collapsed "More tools" group (app.py), so nothing is lost.
+_STATS = ("Stats", ["analytics", "pitching_leaderboard", "hitting_leaderboard"])
+HEAD_COACH_SIDEBAR = [   # also a Coach tagged Both or with no specialty
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile"]),
+    ("Games", ["team_game_report", "advance_scouting"]),
+    _STATS,
+]
+PITCHING_COACH_SIDEBAR = [
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile", "pitcher_profile"]),
+    ("Games", ["team_game_report", "advance_scouting", "pitch_cards"]),
+    ("Stats", ["analytics", "pitching_leaderboard"]),
+]
+HITTING_COACH_SIDEBAR = [
+    ("Home", ["dashboard"]),
+    ("Players", ["roster", "player_profile", "hitter_profile", "bp_score"]),
+    ("Games", ["team_game_report", "advance_scouting"]),
+    ("Stats", ["analytics", "hitting_leaderboard"]),
+]
+_SMALL_STAFF = [("Players", ["roster", "player_profile", "bp_score"]), ("Help", ["how_to_read"])]
+STAFF_SIDEBAR = {
+    "Strength Coach": _SMALL_STAFF,
+    "Athletic Trainer": _SMALL_STAFF,
+    "Video Coordinator": [
+        _STATS,
+        ("Players", ["pitcher_profile", "hitter_profile"]),
+        ("Games", ["team_game_report", "pitcher_game_report", "hitter_game_report"]),
+    ],
+}
+DEFAULT_STAFF_SIDEBAR = [   # Sports Scientist, Data Analyst
+    _STATS,
+    ("Players", ["roster", "player_profile"]),
+    ("Games", ["team_game_report"]),
+    ("Research", ["research_project"]),
 ]
 PLAYER_SIDEBAR = [
     # Dec 20 2026, Ryker: players land on their Home dashboard (was My Profile).
     ("Home", ["dashboard"]),
     ("My Stats", ["player_profile", "pitcher_profile", "hitter_profile", "player_game_stats", "bp_score"]),
-    ("Games", ["pitcher_game_report", "pitcher_meeting_report", "hitter_game_report",
-               "hitter_meeting_report", "weekly_report", "player_bullpens", "player_video"]),
+    ("Games", ["pitcher_game_report", "hitter_game_report", "player_bullpens"]),
     ("Scouting", ["advance_scouting"]),
     ("Leaderboards", ["pitching_leaderboard", "hitting_leaderboard"]),
-    ("Help", ["how_to_read"]),
 ]
 
 # Player Profile tabs that stay (nav_panel titles in modules/player_profile.py).
@@ -107,7 +135,6 @@ def applies(role_name):
 # game, team snapshot, who's hot / cold -- stats only) and land on it.
 # Other staff roles still don't see the Dashboard while this is on.
 COACH_ROLES = ("Head Coach", "Coach")
-COACH_HOME = ("Home", ["dashboard"])
 
 
 def allowed_pages(role_name):
@@ -118,9 +145,13 @@ def allowed_pages(role_name):
     return set(STAFF_PAGES)
 
 
-def sidebar_groups(role_name):
+def sidebar_groups(role_name, coach_specialty=None):
     if role_name == "Player":
         return PLAYER_SIDEBAR
+    if role_name == "Coach" and coach_specialty == "Pitching":
+        return PITCHING_COACH_SIDEBAR
+    if role_name == "Coach" and coach_specialty == "Hitting":
+        return HITTING_COACH_SIDEBAR
     if role_name in COACH_ROLES:
-        return [COACH_HOME] + STAFF_SIDEBAR
-    return STAFF_SIDEBAR
+        return HEAD_COACH_SIDEBAR
+    return STAFF_SIDEBAR.get(role_name, DEFAULT_STAFF_SIDEBAR)

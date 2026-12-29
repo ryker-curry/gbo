@@ -13,7 +13,7 @@ docstring anticipated for a page that shows both sections at once.
 
 Permissions mirror the original exactly: Players see only their own
 sessions; coaches/staff see StaffPlayerAssignment-assigned players
-unless can_view_all_players; Administrator/Head Coach/Coach/Sports
+unless sees_full_roster(); Administrator/Head Coach/Coach/Sports
 Scientist/Data Analyst are the allowed staff roles.
 
 Reached two ways, same as the original's ?bullpen_id=<id> URL param:
@@ -79,7 +79,7 @@ def _allowed_player_ids(db, app_state):
     if app_state.role_name() not in ALLOWED_STAFF_ROLES:
         return None
     q = db.query(Player).filter(Player.is_pitcher.is_(True))
-    if not app_state.can_view_all_players():
+    if not app_state.sees_full_roster():
         assigned_ids = [
             a.player_id for a in
             db.query(StaffPlayerAssignment).filter(StaffPlayerAssignment.staff_user_id == app_state.user_id()).all()
@@ -227,7 +227,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
             return ui.p("Your player profile isn't linked yet. Check with an administrator.", class_="text-warning") \
                 if app_state.role_name() == "Player" else ui.p("You don't have access to this page.", class_="text-danger")
         if not resolved["allowed_player_ids"]:
-            return ui_helpers.empty_state("No pitchers to show yet." if app_state.can_view_all_players() else "No pitchers are currently assigned to you.")
+            return ui_helpers.empty_state("No pitchers to show yet." if app_state.sees_full_roster() else "No pitchers are currently assigned to you.")
         if not resolved["sessions_by_id"]:
             return ui_helpers.empty_state("No bullpen sessions with tracked data yet. Import Rapsodo data, or log a session on the Command Tracker page, first.")
         return None
