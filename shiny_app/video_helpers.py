@@ -98,7 +98,7 @@ def render_video_clip(url: str, height: str = "480"):
     if file_id:
         preview_url = f"https://drive.google.com/file/d/{file_id}/preview"
         return ui.tags.iframe(
-            src=preview_url, width="100%", height=height,
+            src=preview_url, width="100%", height=height, loading="lazy",
             allow="autoplay", style="border:0; max-width:100%;",
         )
     return ui.div(
@@ -107,6 +107,25 @@ def render_video_clip(url: str, height: str = "480"):
             ui.tags.a("Open video in a new tab", href=url, target="_blank", rel="noopener noreferrer"),
             class_="text-muted small mt-1",
         ),
+    )
+
+
+def render_session_clips(clips, session_video_url=None, height: str = "320"):
+    """The clips attached to one bullpen session (Google Drive import), one
+    collapsed panel each. Leaves out a clip that is already the session's own
+    pasted video. None if there is nothing to show."""
+    session_file = drive_file_id(session_video_url) if session_video_url else None
+    clips = [v for v in clips if v.video_url and not (session_file and drive_file_id(v.video_url) == session_file)]
+    if not clips:
+        return None
+    return ui.div(
+        ui.p(ui.strong(f"Video from Google Drive ({len(clips)} clip{'s' if len(clips) != 1 else ''})"), class_="mb-1"),
+        ui.accordion(
+            *[ui.accordion_panel(v.description or "Clip", render_video_clip(v.video_url, height=height), value=f"clip_{v.video_id}")
+              for v in clips],
+            open=False, id=None,
+        ),
+        class_="mb-2",
     )
 
 

@@ -38,7 +38,8 @@ from sqlalchemy.orm import joinedload
 
 from database import get_session
 from models import Player, User, BullpenSession, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
-from video_helpers import render_video_clip
+from services.drive_video_service import session_clips
+from video_helpers import render_session_clips, render_video_clip
 
 import ui_helpers
 import chart_helpers
@@ -344,8 +345,11 @@ def player_bullpens_server(input, output, session, app_state):
             # to tell those apart from just player+date.
             videos_by_date = {}
             for v in db.query(Video).filter(Video.player_id == my_player.player_id).all():
-                if v.recorded_date:
+                # Clips attached to a session show under that session below.
+                if v.recorded_date and v.bullpen_id is None:
                     videos_by_date.setdefault(v.recorded_date, []).append(v)
+
+            clips_by_session = session_clips(db, [b.bullpen_id for b in sessions])
 
             sections = [ui.output_ui("bp_dashboard_body")]
 
@@ -366,6 +370,9 @@ def player_bullpens_server(input, output, session, app_state):
                 # Import clip, e.g. a bullpen thrown but not yet
                 # Rapsodo-imported). Video shouldn't depend on pitch
                 # data existing at all.
+                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []))
+                if attached is not None:
+                    panel_children.append(attached)
                 session_videos = videos_by_date.get(b.session_date, [])
                 if session_videos:
                     panel_children.append(ui.p(ui.strong(f"Video ({len(session_videos)} clip{'s' if len(session_videos) != 1 else ''} from this date)")))

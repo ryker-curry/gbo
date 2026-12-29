@@ -92,7 +92,8 @@ from models import (
     BullpenScript, RapsodoPitch, RapsodoImport,
 )
 from services.rapsodo_import import delete_rapsodo_import, RapsodoImportError
-from video_helpers import drive_file_id, render_video_clip, ShinyFileAdapter as _ShinyFileAdapter
+from video_helpers import drive_file_id, render_session_clips, render_video_clip, ShinyFileAdapter as _ShinyFileAdapter
+from services.drive_video_service import session_clips
 
 import ui_helpers
 import chart_helpers
@@ -541,6 +542,7 @@ def bullpen_tracking_server(input, output, session, app_state):
             video_section = [ui.h6("Session video", class_="mt-2 mb-1")]
             if active_bullpen.video_url:
                 video_section.append(render_video_clip(active_bullpen.video_url, height="320"))
+            video_section.append(render_session_clips(session_clips(db, [bullpen_id]).get(bullpen_id, []), active_bullpen.video_url))
             if app_state.can_edit_sessions():
                 video_section.append(ui.p(
                     "Paste a Google Drive share link for this session's full bullpen video. "

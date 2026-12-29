@@ -106,7 +106,8 @@ from visualizations.bullpen_charts import movement_chart, release_point_chart, l
 from visualizations.spin_axis_chart import individual_spin_axis_chart, average_spin_axis_chart
 from visualizations.pitcher_graphic import pitcher_release_svg
 import release_graphics
-from video_helpers import render_video_clip
+from services.drive_video_service import session_clips
+from video_helpers import render_session_clips, render_video_clip
 
 import ui_helpers
 import chart_helpers
@@ -463,6 +464,8 @@ def register_bullpen_dashboard(input, output, session, key_prefix, get_target):
                     # handles both correctly, so this silently worked for
                     # no one until now despite the field having a value.
                     header.append(ui.accordion(ui.accordion_panel("Session video", render_video_clip(active_bullpen.video_url)), open=False, id=None))
+                header.append(render_session_clips(
+                    session_clips(db, [active_bullpen.bullpen_id]).get(active_bullpen.bullpen_id, []), active_bullpen.video_url))
             else:
                 player = target["player"]
                 header.append(ui.h5(f"Overall Pitch Tracking — {player.first_name} {player.last_name}", style=f"color:{TEXT_CREAM};"))

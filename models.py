@@ -656,9 +656,42 @@ class Video(Base):
     description = Column(Text, nullable=True)
     recorded_date = Column(Date, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Dec 2026, clips imported from Google Drive (migrate_drive_video): the
+    # bullpen session the clip belongs to, and the Drive file it came from.
+    bullpen_id = Column(Integer, ForeignKey("bullpen_sessions.bullpen_id", ondelete="SET NULL"), nullable=True)
+    drive_file_id = Column(String(100), nullable=True, unique=True)
 
     player = relationship("Player")
     assessment = relationship("Assessment", back_populates="videos")
+
+
+class DriveVideoFile(Base):
+    """One Google Drive video GBO has dealt with. status: imported /
+    needs_review (no clear pitcher or date in the name) / ignored. Written by
+    the drive-video-sync Edge Function and Video Import's review list."""
+    __tablename__ = "drive_video_files"
+
+    drive_file_id = Column(String(100), primary_key=True)
+    file_name = Column(Text, nullable=False)
+    folder_path = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False)
+    reason = Column(Text, nullable=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="SET NULL"), nullable=True)
+    recorded_date = Column(Date, nullable=True)
+    video_id = Column(Integer, ForeignKey("videos.video_id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class DriveVideoSync(Base):
+    """Single row (sync_id 1): when Drive was last checked and how it went."""
+    __tablename__ = "drive_video_sync"
+
+    sync_id = Column(Integer, primary_key=True)
+    last_checked_at = Column(DateTime, nullable=True)
+    ok = Column(Boolean, nullable=True)
+    message = Column(Text, nullable=True)
+    last_imported_at = Column(DateTime, nullable=True)
 
 
 class Report(Base):

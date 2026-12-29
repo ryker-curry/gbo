@@ -45,6 +45,7 @@ SHUFFLE_SEED = 20261107
 SKIP_TABLES = {
     "whoop_connect_links", "app_errors", "weekly_report_sends", "team_report_sends",
     "game_video_clips", "bullpen_pitch_videos",
+    "drive_video_files", "drive_video_sync",   # Drive file names and ids: real names, openable by link
 }
 URL_COLUMNS_SUFFIX = ("url",)
 
@@ -171,6 +172,11 @@ def _row_transform(table, row, player_num, staff_num, opp_num, scrub):
         else:
             r.update(first_name="Staff", last_name=str(staff_num.get(r["user_id"], r["user_id"])))
         r.update(email=f"user{r['user_id']}@demo.gbo", auth_subject_id=None, photo_url=None)
+    elif t == "videos":
+        # File names like "Curry_9/2_3" get past the name scrub (no word break before "_").
+        if r.get("drive_file_id"):
+            r.update(description="Bullpen clip")
+        r.update(drive_file_id=None)
     elif t == "opponent_players":
         r.update(player_name=f"Opponent {opp_num[r['opponent_player_id']]}", jersey_number=None)
     elif t == "umpires":

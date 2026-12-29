@@ -24,7 +24,8 @@ import nav
 import ui_helpers
 from database import get_session
 from format_helpers import game_label
-from models import Player, BullpenSession
+from sqlalchemy import exists, or_
+from models import BullpenSession, CommandPitch, Player, RapsodoPitch
 from game_stats import get_pitching_pitches, get_batting_pitches, pitching_line_for, compute_batting_line
 from analytics import player_report, hitter_report, arm_care
 
@@ -139,7 +140,10 @@ def register_profile_links(input, output, session, app_state, _selected):
                 return
             if need == "bullpen":
                 bp = (db.query(BullpenSession).filter(BullpenSession.player_id == p.player_id)
-                      .order_by(BullpenSession.session_date.desc(), BullpenSession.bullpen_id.desc()).first())
+                      # Sessions with data first: a video-only session has nothing on the dashboard.
+                      .order_by(or_(exists().where(RapsodoPitch.bullpen_id == BullpenSession.bullpen_id),
+                                    exists().where(CommandPitch.bullpen_id == BullpenSession.bullpen_id)).desc(),
+                                BullpenSession.session_date.desc(), BullpenSession.bullpen_id.desc()).first())
                 app_state.back_to.set(back)
                 if bp is not None:
                     app_state.deep_link_bullpen_id.set(bp.bullpen_id)

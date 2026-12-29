@@ -39,21 +39,30 @@ tab" link, so even a URL that can't actually play inline still has a
 way to view it.
 """
 
-from datetime import date
+from datetime import date, timezone
+from zoneinfo import ZoneInfo
 
+from sqlalchemy.exc import SQLAlchemyError
 from shiny import module, ui, render, reactive, req
 
 from database import get_session
 from models import Player, StaffPlayerAssignment, Video
 
 import ui_helpers
+from services import drive_video_service
 from video_helpers import drive_file_id, render_video_clip
+
+CENTRAL = ZoneInfo("America/Chicago")
 
 
 @module.ui
 def video_import_ui():
     return ui.div(
         ui_helpers.page_header("Video Import"),
+        ui.output_ui("drive_status"),
+        ui.output_ui("drive_review"),
+        ui.output_ui("drive_review_form"),
+        ui.hr(),
         ui.output_ui("player_picker"),
         ui.output_ui("clip_library"),
         ui.output_ui("add_clip_section"),
@@ -79,6 +88,154 @@ def video_import_server(input, output, session, app_state):
             ]
             query = query.filter(Player.player_id.in_(assigned_ids))
         return query.order_by(Player.last_name, Player.first_name).all()
+
+    def _can_add():
+        return app_state.is_authenticated() and (
+            app_state.can_edit_assessments() or app_state.role_name() == "Video Coordinator")
+
+    # -------------------------------------------------------------------
+    # Google Drive import (Dec 2026): status, and videos it couldn't place
+    # -------------------------------------------------------------------
+
+    @render.ui
+    def drive_status():
+        _refresh_tick()
+        if not _can_add():
+            return None
+        db = get_session()
+        try:
+            s = drive_video_service.sync_status(db)
+            if s is None or s.last_checked_at is None:
+                line = ui.p("Drive hasn't been checked yet.", class_="text-muted small")
+            else:
+                when = s.last_checked_at.replace(tzinfo=timezone.utc).astimezone(CENTRAL).strftime("%b %d, %I:%M %p")
+                line = (ui.p(f"Last checked {when}.", class_="text-muted small") if s.ok
+                        else ui.p(f"Last check ({when}) didn't work: {s.message}", class_="text-warning small"))
+            return ui.div(
+                ui.h5("From Google Drive", class_="gbo-section-title"),
+                ui.p("New videos in the pitcher video folder are added every 10 minutes. Name them with the pitcher "
+                     "and date, like \"Curry 9-2 1\".", class_="text-muted small"),
+                line,
+                ui.input_action_button("drive_check_btn", "Check Drive now", class_="btn-outline-primary btn-sm"),
+            )
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.drive_check_btn)
+    def _drive_check():
+        if not _can_add():
+            return
+        db = get_session()
+        try:
+            with ui.Progress() as p:
+                p.set(message="Checking Google Drive...")
+                ok, msg = drive_video_service.check_now(db)
+        finally:
+            db.close()
+        ui.notification_show(msg, type="message" if ok else "error", duration=10)
+        _bump_refresh()
+
+    @render.ui
+    def drive_review():
+        _refresh_tick()
+        if not _can_add():
+            return None
+        db = get_session()
+        try:
+            files = drive_video_service.review_list(db)
+            if not files:
+                return None
+            choices = {f.drive_file_id: f.file_name + (f" ({f.folder_path})" if f.folder_path else "") for f in files}
+            return ui.div(
+                ui.h6(f"Needs review ({len(files)})", class_="mt-3"),
+                ui.input_select("drive_review_file", "Video", choices=choices, width="100%"),
+            )
+        finally:
+            db.close()
+
+    @render.ui
+    def drive_review_form():
+        _refresh_tick()
+        if not _can_add():
+            return None
+        req("drive_review_file" in input)
+        file_id = input.drive_review_file()
+        db = get_session()
+        try:
+            f = next((x for x in drive_video_service.review_list(db) if x.drive_file_id == file_id), None)
+            if f is None:
+                return None
+            pitchers = [p for p in _visible_players(db) if p.is_pitcher]
+            choices = {"": "Choose a pitcher"} | {str(p.player_id): f"{p.first_name} {p.last_name}" for p in pitchers}
+            return ui.div(
+                ui.p(f.reason or "", class_="text-warning small"),
+                ui.a("Watch in Drive", href=f"https://drive.google.com/file/d/{f.drive_file_id}/view",
+                     target="_blank", rel="noopener noreferrer", class_="small"),
+                ui.input_select("drive_review_player", "Pitcher", choices=choices,
+                                selected=str(f.player_id) if f.player_id else ""),
+                # No date found: left blank, so today isn't saved by accident.
+                ui.input_date("drive_review_date", "Bullpen date", value=f.recorded_date if f.recorded_date else ""),
+                ui.input_action_button("drive_place_btn", "Add to his bullpen", class_="btn-primary btn-sm"),
+                ui.input_action_button("drive_ignore_btn", "Ignore this video", class_="btn-outline-secondary btn-sm ms-2"),
+            )
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.drive_place_btn)
+    def _drive_place():
+        if not _can_add():
+            return
+        if not input.drive_review_player() or not input.drive_review_date():
+            ui.notification_show("Choose the pitcher and the date first.", type="error", duration=8)
+            return
+        db = get_session()
+        try:
+            res = drive_video_service.place_video(db, input.drive_review_file(), int(input.drive_review_player()),
+                                                  input.drive_review_date(), app_state.user_id())
+        except SQLAlchemyError:
+            db.rollback()
+            ui.notification_show("Couldn't add that video. Nothing was changed.", type="error", duration=10)
+            return
+        finally:
+            db.close()
+        if res.get("status") == "imported":
+            msg = "Added to a new bullpen session." if res.get("created_session") else "Added to that day's bullpen session."
+        else:
+            msg = "That video was already handled."
+        ui.notification_show(msg, type="message", duration=8)
+        _bump_refresh()
+
+    @reactive.effect
+    @reactive.event(input.drive_send_back_btn)
+    def _drive_send_back():
+        if not _can_add():
+            return
+        db = get_session()
+        try:
+            done = drive_video_service.send_back(db, int(input.drive_wrong_clip()))
+        except SQLAlchemyError:
+            db.rollback()
+            done = False
+        finally:
+            db.close()
+        ui.notification_show("Sent back. It's under Needs review at the top." if done else "Couldn't send that clip back.",
+                             type="message" if done else "error", duration=8)
+        _bump_refresh()
+
+    @reactive.effect
+    @reactive.event(input.drive_ignore_btn)
+    def _drive_ignore():
+        if not _can_add():
+            return
+        db = get_session()
+        try:
+            drive_video_service.ignore_video(db, input.drive_review_file())
+        finally:
+            db.close()
+        ui.notification_show("Ignored. The video is still in Drive.", type="message", duration=6)
+        _bump_refresh()
 
     @render.ui
     def player_picker():
@@ -130,6 +287,14 @@ def video_import_server(input, output, session, app_state):
                     title = date_label + (f" — {v.description}" if v.description else "")
                     panels.append(ui.accordion_panel(title, render_video_clip(v.video_url)))
                 sections.append(ui.accordion(*panels, open=False, id=None))
+                from_drive = {str(v.video_id): f"{v.recorded_date or 'No date'} — {v.description or 'Clip'}"
+                              for v in clips if v.drive_file_id}
+                if from_drive and _can_add():
+                    sections.append(ui.div(
+                        ui.input_select("drive_wrong_clip", "Wrong pitcher or date? Send a Drive clip back to review", choices=from_drive),
+                        ui.input_action_button("drive_send_back_btn", "Send back", class_="btn-outline-secondary btn-sm"),
+                        class_="mt-3",
+                    ))
 
             return ui.div(*sections)
         finally:
