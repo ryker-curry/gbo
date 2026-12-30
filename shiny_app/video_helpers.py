@@ -63,6 +63,7 @@ own `_upload_*_video()` helper still calls it the same way, now via
 
 import re
 
+from services.bullpen_video import clip_info
 from shiny import ui
 
 _DRIVE_FILE_ID_PATTERNS = [
@@ -114,7 +115,8 @@ def render_clip_list(clips, height: str = "320"):
     """One collapsed panel per clip. clips: {"label", "url"} dicts from
     services.bullpen_video."""
     return ui.accordion(
-        *[ui.accordion_panel(c["label"], render_video_clip(c["url"], height=height), value=f"clip_{i}") for i, c in enumerate(clips)],
+        *[ui.accordion_panel(c["label"], ui.p(c["detail"], class_="text-muted small") if c.get("detail") else None,
+                             render_video_clip(c["url"], height=height), value=f"clip_{i}") for i, c in enumerate(clips)],
         open=False, id=None,
     )
 
@@ -129,10 +131,11 @@ def render_video_by_date(groups, height: str = "320"):
     return ui.accordion(*panels, open=False, id=None)
 
 
-def render_session_clips(clips, session_video_url=None, height: str = "320"):
+def render_session_clips(clips, session_video_url=None, height: str = "320", logged=None):
     """The clips attached to one bullpen session (Google Drive import), one
     collapsed panel each. Leaves out a clip that is already the session's own
-    pasted video. None if there is nothing to show."""
+    pasted video. logged: services.bullpen_video.logged_pitches(). None if
+    there is nothing to show."""
     session_file = drive_file_id(session_video_url) if session_video_url else None
     clips = [v for v in clips if v.video_url and not (session_file and drive_file_id(v.video_url) == session_file)]
     if not clips:
@@ -140,8 +143,9 @@ def render_session_clips(clips, session_video_url=None, height: str = "320"):
     return ui.div(
         ui.p(ui.strong(f"Video from Google Drive ({len(clips)} clip{'s' if len(clips) != 1 else ''})"), class_="mb-1"),
         ui.accordion(
-            *[ui.accordion_panel(v.description or "Clip", render_video_clip(v.video_url, height=height), value=f"clip_{v.video_id}")
-              for v in clips],
+            *[ui.accordion_panel(info["label"], ui.p(info["detail"], class_="text-muted small") if info["detail"] else None,
+                                 render_video_clip(v.video_url, height=height), value=f"clip_{v.video_id}")
+              for v in clips for info in [clip_info(v, (logged or {}).get((v.bullpen_id, v.pitch_number)))]],
             open=False, id=None,
         ),
         class_="mb-2",

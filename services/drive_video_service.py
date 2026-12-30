@@ -11,8 +11,10 @@ import re
 import urllib.request
 
 from sqlalchemy import text
+from sqlalchemy.orm import joinedload
 
 from models import (BullpenPitch, BullpenSession, CommandPitch, DriveVideoFile, DriveVideoSync, RapsodoPitch, Video)
+from services.bullpen_video import clip_order
 
 # needs_review: the Drive check couldn't place it, and looks again if it is
 # renamed. held: staff sent it back, so only staff can place it.
@@ -37,10 +39,11 @@ def session_clips(db, bullpen_ids):
     out = {}
     if not bullpen_ids:
         return out
-    for v in db.query(Video).filter(Video.bullpen_id.in_(list(bullpen_ids))).all():
+    for v in (db.query(Video).options(joinedload(Video.pitch_type))
+              .filter(Video.bullpen_id.in_(list(bullpen_ids))).all()):
         out.setdefault(v.bullpen_id, []).append(v)
     for clips in out.values():
-        clips.sort(key=lambda v: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", v.description or "")])
+        clips.sort(key=clip_order)
     return out
 
 

@@ -660,9 +660,14 @@ class Video(Base):
     # bullpen session the clip belongs to, and the Drive file it came from.
     bullpen_id = Column(Integer, ForeignKey("bullpen_sessions.bullpen_id", ondelete="SET NULL"), nullable=True)
     drive_file_id = Column(String(100), nullable=True, unique=True)
+    # Which pitch of the bullpen the clip shows (migrate_clip_labels). Labels
+    # only -- a labeled clip is not a logged pitch and never counts as one.
+    pitch_number = Column(Integer, nullable=True)
+    pitch_type_id = Column(Integer, ForeignKey("pitch_types.pitch_type_id", ondelete="SET NULL"), nullable=True)
 
     player = relationship("Player")
     assessment = relationship("Assessment", back_populates="videos")
+    pitch_type = relationship("PitchType")
 
 
 class DriveVideoFile(Base):

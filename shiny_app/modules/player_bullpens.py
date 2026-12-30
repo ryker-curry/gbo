@@ -38,7 +38,7 @@ from sqlalchemy.orm import joinedload
 
 from database import get_session
 from models import Player, User, BullpenSession, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
-from services.bullpen_video import video_by_date
+from services.bullpen_video import logged_pitches, only_pitch_type, pitch_types_in, video_by_date
 from services.drive_video_service import session_clips
 from video_helpers import render_session_clips, render_video_by_date, render_video_clip
 
@@ -283,6 +283,34 @@ def player_bullpens_server(input, output, session, app_state):
         finally:
             db.close()
 
+    # --- Video by pitch type (Dec 2026): only once some clips are labeled ---
+    def _my_video():
+        if not app_state.is_authenticated() or app_state.role_name() != "Player":
+            return []
+        db = get_session()
+        try:
+            my_player = _my_player(db)
+            return video_by_date(db, my_player.player_id) if my_player is not None else []
+        finally:
+            db.close()
+
+    @render.ui
+    def video_type_picker():
+        _refresh_tick()
+        types = pitch_types_in(_my_video())
+        if not types:
+            return None
+        return ui.input_select("video_type", "Watch one pitch type", choices={"": "Choose a pitch type"} | {t: t for t in types})
+
+    @render.ui
+    def video_type_list():
+        _refresh_tick()
+        req("video_type" in input)
+        if not input.video_type():
+            return None
+        groups = only_pitch_type(_my_video(), input.video_type())
+        return ui.div(render_video_by_date(groups), ui.hr()) if groups else None
+
     @render.ui
     def body():
         _refresh_tick()
@@ -357,8 +385,9 @@ def player_bullpens_server(input, output, session, app_state):
                     videos_by_date.setdefault(v.recorded_date, []).append(v)
 
             clips_by_session = session_clips(db, [b.bullpen_id for b in sessions])
+            logged = logged_pitches(db, [b.bullpen_id for b in sessions])
 
-            sections = [ui.output_ui("bp_dashboard_body")]
+            sections = [ui.output_ui("bp_dashboard_body"), ui.output_ui("video_type_picker"), ui.output_ui("video_type_list")]
 
             panels = []
             for idx, b in enumerate(sessions):
@@ -380,7 +409,7 @@ def player_bullpens_server(input, output, session, app_state):
                 if b.video_url:
                     panel_children.append(ui.p(ui.strong("Session video"), class_="mb-1"))
                     panel_children.append(render_video_clip(b.video_url, height="320"))
-                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []), b.video_url)
+                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []), b.video_url, logged=logged)
                 if attached is not None:
                     panel_children.append(attached)
                 session_videos = videos_by_date.get(b.session_date, [])

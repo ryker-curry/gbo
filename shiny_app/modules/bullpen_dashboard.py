@@ -67,7 +67,7 @@ import scout_mode
 import ui_helpers
 import bullpen_dashboard_display
 import command_dashboard_display
-from services.bullpen_video import player_ids_with_video, session_ids_with_video, video_by_date
+from services.bullpen_video import only_pitch_type, pitch_types_in, player_ids_with_video, session_ids_with_video, video_by_date
 from video_helpers import render_clip_list, render_video_by_date
 
 ALLOWED_STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst")
@@ -149,6 +149,7 @@ def bullpen_dashboard_ui():
         ui.output_ui("dash_session_controls_slot"),
         ui.output_ui("dash_command_controls_slot"),
         ui.output_ui("bullpen_video"),
+        ui.output_ui("bullpen_video_list"),
         ui_helpers.page_footer(),
     )
 
@@ -478,7 +479,13 @@ def bullpen_dashboard_server(input, output, session, app_state):
         finally:
             db.close()
         if bullpen_id is None:
-            body = render_video_by_date(groups) if groups else ui_helpers.empty_state("No bullpen video for this pitcher yet.")
+            types = pitch_types_in(groups)
+            if not groups:
+                body = ui_helpers.empty_state("No bullpen video for this pitcher yet.")
+            elif not types:
+                body = render_video_by_date(groups)
+            else:   # list drawn by bullpen_video_list, so picking a type keeps the picker
+                body = ui.input_select("video_type", "Pitch type", choices={"": "All video"} | {t: t for t in types})
         else:
             day = resolved["sessions_by_id"][bullpen_id].session_date
             shown_above = bullpen_id in resolved["rapsodo_bullpen_ids"]
@@ -488,3 +495,28 @@ def bullpen_dashboard_server(input, output, session, app_state):
                 return None
             body = render_clip_list(clips)
         return ui.div(ui.h5("Bullpen video", class_="gbo-section-title mt-4"), body)
+
+    @render.ui
+    def bullpen_video_list():
+        """The by-date list when some clips are labeled with a pitch type."""
+        if not app_state.is_authenticated():
+            return None
+        if app_state.role_name() != "Player" and app_state.role_name() not in ALLOWED_STAFF_ROLES:
+            return None
+        resolved = _resolved()
+        if not resolved["allowed_player_ids"] or resolved["target_bullpen_id"] is not None:
+            return None
+        req("pitcher_select" in input)
+        player_id = int(input.pitcher_select())
+        if player_id not in resolved["allowed_player_ids"]:
+            return None
+        db = get_session()
+        try:
+            groups = video_by_date(db, player_id)
+        finally:
+            db.close()
+        types = pitch_types_in(groups)
+        if not types:
+            return None   # bullpen_video already shows the plain list
+        chosen = input.video_type() if "video_type" in input else ""
+        return render_video_by_date(only_pitch_type(groups, chosen) if chosen in types else groups)

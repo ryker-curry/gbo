@@ -28,6 +28,74 @@ def _natural(label):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", label) if t]
 
 
+def logged_pitches(db, bullpen_ids):
+    """{(bullpen_id, pitch_number): BullpenPitch} for matching labeled clips."""
+    if not bullpen_ids:
+        return {}
+    return _by_number(_session_pitches(db, bullpen_ids))
+
+
+def _session_pitches(db, bullpen_ids):
+    return (db.query(BullpenPitch).options(joinedload(BullpenPitch.pitch_type))
+            .filter(BullpenPitch.bullpen_id.in_(list(bullpen_ids))).order_by(BullpenPitch.bullpen_pitch_id).all())
+
+
+def _by_number(pitches):
+    out = {}
+    for p in pitches:   # a number logged twice: the first one wins
+        out.setdefault((p.bullpen_id, p.pitch_number), p)
+    return out
+
+
+def clip_info(v, logged=None):
+    """How to show one clip: {"label", "pitch_type", "detail"}. logged: the
+    logged pitch with the same number in the same session, if there is one;
+    its type is used when the clip has none. Its notes are left out on
+    purpose: players see this too, and staff write them in the pitch log."""
+    kind = v.pitch_type or (logged.pitch_type if logged else None)
+    kind = kind.type_name if kind else None
+    name = v.description or "Clip"
+    if v.pitch_number:
+        label = f"Pitch #{v.pitch_number}" + (f" ({kind})" if kind else "")
+    else:
+        label = f"{kind} — {name}" if kind else name
+    detail = []
+    if logged is not None:
+        if logged.pitch_type and logged.pitch_type.type_name != kind:
+            detail.append(f"logged as {logged.pitch_type.type_name}")
+        if logged.target_zone is not None:
+            detail.append("intended: bury" if logged.target_zone == 0 else f"intended zone {logged.target_zone}")
+    return {"label": label, "pitch_type": kind, "detail": ("Logged pitch: " + ", ".join(detail)) if detail else None}
+
+
+def clip_order(v):
+    """Numbered clips first, in pitch order, then the rest by name (2 before 10)."""
+    return (v.pitch_number is None, v.pitch_number or 0, _natural(v.description or ""))
+
+
+def save_clip_labels(db, bullpen_id, labels):
+    """labels: {video_id: (pitch_number or None, pitch_type_id or None)}. Only
+    touches this session's clips. Returns how many changed."""
+    changed = 0
+    for v in db.query(Video).filter(Video.bullpen_id == bullpen_id, Video.video_id.in_(list(labels))).all():
+        if (v.pitch_number, v.pitch_type_id) != labels[v.video_id]:
+            v.pitch_number, v.pitch_type_id = labels[v.video_id]
+            changed += 1
+    db.commit()
+    return changed
+
+
+def pitch_types_in(groups):
+    """Pitch types that have video, for a filter list."""
+    return sorted({c["pitch_type"] for _d, clips in groups for c in clips if c["pitch_type"]})
+
+
+def only_pitch_type(groups, pitch_type):
+    """video_by_date() groups cut down to one pitch type."""
+    out = [(d, [c for c in clips if c["pitch_type"] == pitch_type]) for d, clips in groups]
+    return [(d, clips) for d, clips in out if clips]
+
+
 def player_ids_with_video(db, player_ids, sessions=None):
     """sessions: session_ids_with_video() for the same players, if already known."""
     if not player_ids:
@@ -54,25 +122,28 @@ def session_ids_with_video(db, player_ids):
 
 
 def video_by_date(db, player_id):
-    """[(date or None, [{"label", "url", "bullpen_id", "kind"}, ...]), ...], newest
+    """[(date or None, [{"label", "url", "bullpen_id", "kind", "pitch_type", "detail"}, ...]), ...], newest
     date first, undated last. bullpen_id is None for a clip with no session.
     The same video saved twice on one date is listed once."""
     sessions = {b.bullpen_id: b for b in db.query(BullpenSession).filter(BullpenSession.player_id == player_id)}
+    pitches = _session_pitches(db, sessions) if sessions else []
+    logged = _by_number(pitches)
     found = []
     for b in sessions.values():
         if b.video_url:
-            found.append((b.session_date, 0, "Full session video", b.video_url, b.bullpen_id))
-    for v in _general_clips(db).filter(Video.player_id == player_id):
+            found.append((b.session_date, 0, (), {"label": "Full session video", "pitch_type": None, "detail": None}, b.video_url, b.bullpen_id))
+    for v in _general_clips(db).options(joinedload(Video.pitch_type)).filter(Video.player_id == player_id):
         b = sessions.get(v.bullpen_id)
-        found.append((b.session_date if b else v.recorded_date, 1, v.description or "Clip", v.video_url, b.bullpen_id if b else None))
-    if sessions:
-        for p in (db.query(BullpenPitch).options(joinedload(BullpenPitch.pitch_type))
-                  .filter(BullpenPitch.bullpen_id.in_(list(sessions)), BullpenPitch.video_url.isnot(None), BullpenPitch.video_url != "")):
-            label = f"Pitch #{p.pitch_number}" + (f" ({p.pitch_type.type_name})" if p.pitch_type else "")
-            found.append((sessions[p.bullpen_id].session_date, 2, label, p.video_url, p.bullpen_id))
-    found.sort(key=lambda x: (x[1], _natural(x[2])))
+        info = clip_info(v, logged.get((b.bullpen_id, v.pitch_number)) if b else None)
+        found.append((b.session_date if b else v.recorded_date, 1, clip_order(v), info, v.video_url, b.bullpen_id if b else None))
+    for p in pitches:
+        if p.video_url:
+            kind = p.pitch_type.type_name if p.pitch_type else None
+            info = {"label": f"Pitch #{p.pitch_number}" + (f" ({kind})" if kind else ""), "pitch_type": kind, "detail": None}
+            found.append((sessions[p.bullpen_id].session_date, 2, (p.pitch_number,), info, p.video_url, p.bullpen_id))
+    found.sort(key=lambda x: (x[1], x[2]))
     by_date, seen = {}, set()
-    for day, kind, label, url, bullpen_id in found:
+    for day, kind, _order, info, url, bullpen_id in found:
         if not url:   # the shared Guest login blanks links after rows load (scout_mode)
             continue
         # Drive links to one file come in several spellings; compare the file id.
@@ -81,7 +152,7 @@ def video_by_date(db, player_id):
         if key in seen:
             continue
         seen.add(key)
-        by_date.setdefault(day, []).append({"label": label, "url": url, "bullpen_id": bullpen_id, "kind": KINDS[kind]})
+        by_date.setdefault(day, []).append({**info, "url": url, "bullpen_id": bullpen_id, "kind": KINDS[kind]})
     dated = sorted((d for d in by_date if d is not None), reverse=True)
     return [(d, by_date[d]) for d in dated + ([None] if None in by_date else [])]
 

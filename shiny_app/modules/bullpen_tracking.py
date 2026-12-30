@@ -87,12 +87,14 @@ from sqlalchemy.orm import joinedload
 from database import get_session
 from r2_client import upload_video_to_r2
 from models import (
+    PlayerPitchArsenal,
     Player, StaffPlayerAssignment, BullpenType, BullpenSession, BullpenPitch,
     PitchType, Assessment, AssessmentCategory, AssessmentResult, PlayerAssignment,
     BullpenScript, RapsodoPitch, RapsodoImport,
 )
 from services.rapsodo_import import delete_rapsodo_import, RapsodoImportError
 from video_helpers import drive_file_id, render_session_clips, render_video_clip, ShinyFileAdapter as _ShinyFileAdapter
+from services.bullpen_video import clip_info, logged_pitches, save_clip_labels
 from services.drive_video_service import session_clips
 
 import ui_helpers
@@ -189,6 +191,7 @@ def bullpen_tracking_ui():
         ui.output_ui("new_bullpen_type_picker"),
         ui.output_ui("new_bullpen_form"),
         ui.output_ui("active_session_header"),
+        ui.output_ui("clip_labels"),
         ui.output_ui("zone_view_toggle"),
         ui.output_ui("record_pitch_section"),
         ui.output_ui("pitch_log_section"),
@@ -542,7 +545,9 @@ def bullpen_tracking_server(input, output, session, app_state):
             video_section = [ui.h6("Session video", class_="mt-2 mb-1")]
             if active_bullpen.video_url:
                 video_section.append(render_video_clip(active_bullpen.video_url, height="320"))
-            video_section.append(render_session_clips(session_clips(db, [bullpen_id]).get(bullpen_id, []), active_bullpen.video_url))
+            if not app_state.can_edit_sessions():   # editors get the clips in clip_labels below
+                video_section.append(render_session_clips(session_clips(db, [bullpen_id]).get(bullpen_id, []), active_bullpen.video_url,
+                                                          logged=logged_pitches(db, [bullpen_id])))
             if app_state.can_edit_sessions():
                 video_section.append(ui.p(
                     "Paste a Google Drive share link for this session's full bullpen video. "
@@ -584,6 +589,90 @@ def bullpen_tracking_server(input, output, session, app_state):
             return ui.div(*children)
         finally:
             db.close()
+
+    # -------------------------------------------------------------------
+    # Session clips, each with its pitch number and type (Dec 2026). Its own
+    # output and refresh, so logging a pitch doesn't wipe unsaved labels.
+    # -------------------------------------------------------------------
+    _labels_tick = reactive.Value(0)
+    _labels_drawn = {}   # video_id -> labels when the page was drawn; only changes from these are saved
+
+    @render.ui
+    def clip_labels():
+        _labels_tick()
+        if not _access_ok() or not app_state.can_edit_sessions():
+            return None
+        bullpen_id = _active_bullpen_id()
+        if bullpen_id is None:
+            return None
+        db = get_session()
+        try:
+            pasted = db.query(BullpenSession.video_url).filter(BullpenSession.bullpen_id == bullpen_id).scalar()
+            pasted_id = drive_file_id(pasted) if pasted else None   # already shown above as the session video
+            clips = [v for v in session_clips(db, [bullpen_id]).get(bullpen_id, [])
+                     if v.video_url and not (pasted_id and drive_file_id(v.video_url) == pasted_id)]
+            _labels_drawn.clear()
+            _labels_drawn.update({v.video_id: (v.pitch_number, v.pitch_type_id) for v in clips})
+            if not clips:
+                return None
+            logged = logged_pitches(db, [bullpen_id])
+            types = db.query(PitchType).order_by(PitchType.pitch_type_id).all()
+            his = {a.pitch_type_id for a in db.query(PlayerPitchArsenal).filter(PlayerPitchArsenal.player_id == clips[0].player_id,
+                                                                                PlayerPitchArsenal.active.is_(True))}
+            choices = {"": {"": "Not set"}}
+            if his:
+                choices["His pitches"] = {str(t.pitch_type_id): t.type_name for t in types if t.pitch_type_id in his}
+            choices["Other pitches" if his else "Pitches"] = {str(t.pitch_type_id): t.type_name for t in types if t.pitch_type_id not in his}
+            panels = []
+            for v in clips:
+                info = clip_info(v, logged.get((bullpen_id, v.pitch_number)))
+                panels.append(ui.accordion_panel(
+                    info["label"],
+                    render_video_clip(v.video_url, height="320"),
+                    ui.p(info["detail"], class_="text-muted small mt-1") if info["detail"] else None,
+                    ui.layout_columns(
+                        ui.input_numeric(f"clip_num_{v.video_id}", "Pitch number", value=v.pitch_number, min=1, max=300),
+                        ui.input_select(f"clip_type_{v.video_id}", "Pitch type", choices=choices, selected=str(v.pitch_type_id or "")),
+                    ),
+                    ui.p(v.description, class_="text-muted small mb-0") if v.description else None,
+                    value=f"clip_{v.video_id}",
+                ))
+            return ui.div(
+                ui.h6(f"Clips ({len(clips)})", class_="mt-2 mb-1"),
+                ui.p("Open a clip, set its pitch number and type, then save. This only labels the video; it doesn't log a pitch.",
+                     class_="text-muted small"),
+                ui.accordion(*panels, open=False, id=None),
+                ui.input_action_button("clip_labels_save_btn", "Save labels", class_="btn-primary btn-sm mt-2"),
+                class_="mb-3",
+            )
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.clip_labels_save_btn)
+    def _save_clip_labels():
+        bullpen_id = _active_bullpen_id()
+        if bullpen_id is None or not _access_ok() or not app_state.can_edit_sessions():
+            return
+        db = get_session()
+        try:
+            labels = {}
+            for v in session_clips(db, [bullpen_id]).get(bullpen_id, []):
+                num_id, type_id = f"clip_num_{v.video_id}", f"clip_type_{v.video_id}"
+                if v.video_id not in _labels_drawn or num_id not in input or type_id not in input:
+                    continue   # added since the page was drawn
+                n = input[num_id]()
+                if n is not None and (n != int(n) or not 1 <= n <= 300):
+                    ui.notification_show(f"Pitch number for {v.description or 'a clip'} should be a whole number from 1 to 300.", type="error", duration=8)
+                    return
+                new = (int(n) if n is not None else None, int(input[type_id]()) if input[type_id]() else None)
+                if new != _labels_drawn[v.video_id]:
+                    labels[v.video_id] = new
+            changed = save_clip_labels(db, bullpen_id, labels)
+        finally:
+            db.close()
+        ui.notification_show(f"Saved {changed} label{'s' if changed != 1 else ''}." if changed else "No changes to save.", type="message", duration=6)
+        _labels_tick.set(_labels_tick() + 1)
 
     @reactive.effect
     @reactive.event(input.open_bullpen_dashboard_btn)

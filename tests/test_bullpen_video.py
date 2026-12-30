@@ -46,7 +46,7 @@ def test_by_date_and_order(mem):
     g = video_by_date(mem, 1)
     assert [d for d, _ in g] == [D2, None]
     assert [c["label"] for c in g[0][1]] == ["Full session video", "c2", "c10", "Pitch #3"]
-    assert video_by_date(mem, 2) == [(D1, [{"label": "Bullpen", "url": "https://r2/loose", "bullpen_id": None, "kind": "clip"}])]
+    assert video_by_date(mem, 2) == [(D1, [{"label": "Bullpen", "url": "https://r2/loose", "bullpen_id": None, "kind": "clip", "pitch_type": None, "detail": None}])]
 
 
 def test_links_blanked_after_load_and_mismatched_session(mem):
@@ -71,3 +71,38 @@ def test_session_created_once_per_day(mem):
     bid, created = session_for_video(mem, 2, D1, 1)
     assert created and mem.get(BullpenSession, bid).bullpen_type_id == 5
     assert session_for_video(mem, 2, D1, 1) == (bid, False)
+
+
+def test_clip_labels(mem):
+    from models import PitchType
+    from services.bullpen_video import only_pitch_type, pitch_types_in, save_clip_labels
+    from services.drive_video_service import session_clips
+    mem.add_all([PitchType(pitch_type_id=1, type_name="Slider"), PitchType(pitch_type_id=2, type_name="Changeup")])
+    p3 = mem.query(BullpenPitch).one()
+    p3.pitch_type_id, p3.target_zone = 2, 7
+    mem.commit()
+    c10, c2 = (mem.query(Video).filter(Video.description == d).one() for d in ("c10", "c2"))
+    loose = mem.query(Video).filter(Video.description == "Bullpen").one()
+    before = mem.query(BullpenPitch).count()
+    # c10 is pitch 3 (logged as a changeup, no type picked); a clip outside the session is ignored
+    assert save_clip_labels(mem, 1, {c10.video_id: (3, None), c2.video_id: (12, 1), loose.video_id: (1, 1)}) == 2
+    assert loose.pitch_number is None and mem.query(BullpenPitch).count() == before
+    assert save_clip_labels(mem, 1, {c10.video_id: (3, None)}) == 0
+    assert [v.description for v in session_clips(mem, [1])[1]] == ["c10", "c2", "same"]
+    g = video_by_date(mem, 1)
+    clip = next(c for c in g[0][1] if c["url"] == "https://r2/10")
+    assert clip["label"] == "Pitch #3 (Changeup)" and "zone 7" in clip["detail"]
+    assert pitch_types_in(g) == ["Changeup", "Slider"]
+    assert [[c["label"] for c in clips] for _d, clips in only_pitch_type(g, "Slider")] == [["Pitch #12 (Slider)"]]
+
+
+def test_notes_stay_private_and_repeat_numbers_keep_both_videos(mem):
+    from services.bullpen_video import save_clip_labels
+    mem.query(BullpenPitch).one().notes = "staff only"
+    mem.add(BullpenPitch(bullpen_id=1, pitch_number=3, video_url="https://r2/p3b.mp4"))
+    mem.commit()
+    v = mem.query(Video).filter(Video.description == "c2").one()
+    save_clip_labels(mem, 1, {v.video_id: (3, None)})
+    clips = video_by_date(mem, 1)[0][1]
+    assert {"https://r2/p3.mp4", "https://r2/p3b.mp4"} <= {c["url"] for c in clips}
+    assert "staff only" not in str(clips)
