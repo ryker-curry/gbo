@@ -22,7 +22,8 @@ import scout_mode
 import ui_helpers
 from database import get_session
 from services import bullpen_hub as hub
-from video_helpers import render_video_clip
+from services.drive_clip_links import clip_link, signing_key
+from video_helpers import drive_file_id, render_video_clip
 from video_overlay import overlay_ui
 from visualizations import progress_chart
 
@@ -414,6 +415,31 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
     def hub_cmp_right():
         return _cmp_view("b")
 
+    # Redrawn only when the clip list changes, so a star or a note elsewhere
+    # doesn't wipe an overlay that's already lined up.
+    _overlay_clips = reactive.Value(((), 0))
+
+    @reactive.effect
+    def _sync_overlay():
+        if "compare" not in (_get("dash_tab"), _get("my_tab")):   # nothing to load until Compare is open
+            return
+        d = _data()
+        found = [] if d is None else [(_day(c["date"]) + (f" · {c['session_type']}" if c["session_type"] else ""), (c["date"].strftime("%b %-d") + " · " if c["date"] else "") + c["label"], drive_file_id(c["url"])) for c in d["clips"]]
+        usable = tuple(x for x in found if x[2])
+        _set_if_changed(_overlay_clips, (usable, len(found) - len(usable)))
+
+    @render.ui
+    def hub_overlay():
+        (clips, left_out), links = _overlay_clips(), []
+        if clips:
+            db = get_session()
+            try:
+                key = signing_key(db)
+            finally:
+                db.close()
+            links = [(group, label, clip_link(key, file_id)) for group, label, file_id in clips] if key else []
+        return overlay_ui(links, left_out)
+
     # ---------------------------------------------------------------- Progress
     @reactive.calc
     def _prog():
@@ -486,7 +512,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
         "compare": ui.div(
             ui.output_ui("hub_compare_type"), ui.output_ui("hub_compare_pickers"),
             ui.layout_columns(ui.output_ui("hub_cmp_left"), ui.output_ui("hub_cmp_right"), col_widths={"sm": 6}),
-            ui_helpers.card(overlay_ui(), title="Tunnel overlay", class_="mt-4"),
+            ui_helpers.card(ui.output_ui("hub_overlay"), title="Tunnel overlay", class_="mt-4"),
         ),
         "progress": ui.div(ui.output_ui("hub_progress_scope"), ui.output_ui("hub_progress_pick"), ui.output_ui("hub_progress_chart")),
     }

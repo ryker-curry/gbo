@@ -3,9 +3,11 @@ GBO -- Tunnel overlay (Dec 2026, Ryker: "overlay video to see pitch
 tunneling").
 
 Lays two clips on top of each other, lined up at ball release, in slow
-motion. Google Drive's player can't be stacked or synced, so the two clips
-are picked from the phone or computer and play straight from there: nothing
-is uploaded, and nothing is saved. Everything runs in the browser (the CSS
+motion. The clips are the pitcher's own, already in GBO. Google Drive's player
+can't be stacked or stepped, so the browser downloads each video through the
+drive-clip Edge Function (services/drive_clip_links.py) and plays its own copy.
+A video on the phone or computer works too. Nothing is uploaded or saved.
+Everything runs in the browser (the CSS
 and script are added once in app.py's page head, like pitch_replay).
 
 Only honest when the camera didn't move between the two pitches (tripod,
@@ -31,12 +33,12 @@ OVERLAY_CSS = """
 OVERLAY_JS = r"""
 (function () {
   if (window.__gboOvl) return; window.__gboOvl = true;
-  var states = new WeakMap();
+  var states = new WeakMap(), roots = new Set();
   var PRE = 0.5, POST = 0.8;
   function q(r, n) { return r.querySelector('[data-ovl="' + n + '"]'); }
   function st(r) {
     var s = states.get(r);
-    if (!s) { s = { rel: { a: null, b: null }, url: {}, on: 'a', t: 0, playing: false, dx: 0, dy: 0, k: 1, seek: {} }; states.set(r, s); }
+    if (!s) { s = { rel: { a: null, b: null }, url: {}, on: 'a', t: 0, playing: false, dx: 0, dy: 0, k: 1, seek: {}, req: { a: 0, b: 0 } }; states.set(r, s); roots.add(r); }
     return s;
   }
   function say(r, m) { q(r, 'msg').textContent = m; }
@@ -87,23 +89,61 @@ OVERLAY_JS = r"""
     if (both(s)) { show(r, s, 'ab'); var g = range(r, s); q(r, 'time').min = g[0]; q(r, 'time').max = g[1]; at(r, s, 0); say(r, 'Lined up at release. Press Play.'); }
     else { var o = w === 'a' ? 'b' : 'a'; if (q(r, o).duration) { show(r, s, o); } say(r, 'Now find ball release in clip ' + o.toUpperCase() + '.'); }
   }
+  function cap(w) { return 'clip ' + w.toUpperCase(); }
+  function reset(r, s, w) {   // the old clip is gone the moment a new one is picked
+    stop(r, s); s.rel[w] = null; delete s.seek[w];
+    var v = q(r, w); v.onloadedmetadata = v.onseeked = v.onerror = null; v.removeAttribute('src'); v.load();
+    if (s.url[w]) { URL.revokeObjectURL(s.url[w]); s.url[w] = null; }
+    q(r, 'tools-' + w).style.display = 'none'; q(r, 'mark-' + w).textContent = 'This is ball release'; look(r, s);
+  }
+  function tidy() {   // free the videos of overlays the page has since redrawn
+    roots.forEach(function (r) {
+      if (r.isConnected) return;
+      var s = states.get(r); s.req.a++; s.req.b++; reset(r, s, 'a'); reset(r, s, 'b'); roots.delete(r);
+    });
+  }
+  async function fetchClip(r, s, w, url) {
+    reset(r, s, w); say(r, 'Loading ' + cap(w) + '...'); var mine = ++s.req[w], load = q(r, 'load-' + w), why = "Couldn't load " + cap(w) + '. Check your connection and pick it again, or try a shorter clip.';
+    load.textContent = 'Loading...';
+    try {
+      var res = await fetch(url);
+      if (!res.ok) { try { why = (await res.json()).message || why; } catch (x) {} throw new Error(why); }
+      var total = +res.headers.get('Content-Length'), got = 0, parts = [], rd = res.body.getReader(), c;
+      while (!(c = await rd.read()).done) {
+        if (s.req[w] !== mine || !r.isConnected) { rd.cancel(); return; }
+        parts.push(c.value); got += c.value.length;
+        load.textContent = total ? 'Loading ' + Math.round(100 * got / total) + '%' : 'Loading ' + (got / 1048576).toFixed(0) + ' MB';
+      }
+      if (total && got !== total) throw new Error(why);
+      if (s.req[w] === mine) use(r, s, w, new Blob(parts, { type: res.headers.get('Content-Type') || 'video/mp4' }));
+    } catch (x) { if (s.req[w] === mine) { load.textContent = ''; q(r, 'pick-' + w).value = ''; say(r, why); } }
+  }
+  function use(r, s, w, blob) {
+    tidy(); reset(r, s, w); q(r, 'load-' + w).textContent = '';
+    var v = q(r, w), o = w === 'a' ? 'b' : 'a';
+    var bad = function () { q(r, 'tools-' + w).style.display = 'none'; say(r, "This browser can't play " + cap(w) + '. Try Safari, or set the iPhone camera to Most Compatible (Settings, Camera, Formats).'); };
+    v.onloadedmetadata = function () {
+      if (!v.videoWidth) return bad();   // sound but no picture: this browser can't decode the video
+      q(r, 'scrub-' + w).max = v.duration; q(r, 'scrub-' + w).value = 0; q(r, 'tools-' + w).style.display = '';
+      v.currentTime = 0.001;
+      var first = q(r, o).duration && s.rel[o] === null ? o : w;   // don't pull away from a clip still being marked
+      show(r, s, first); say(r, 'Slide to ball release in ' + cap(first) + ', then mark it.');
+    };
+    v.onseeked = function () { var want = s.seek[w]; delete s.seek[w]; if (want !== undefined && Math.abs(want - v.currentTime) > 0.004 && !s.playing) seek(r, s, w, want); };
+    v.onerror = bad;
+    s.url[w] = URL.createObjectURL(blob); v.src = s.url[w]; v.load();
+  }
   function root(e) { return e.target.closest && e.target.closest('.gbo-ovl'); }
   document.addEventListener('change', function (e) {
     var r = root(e); if (!r) return; var s = st(r), n = e.target.getAttribute('data-ovl');
     if (n === 'file-a' || n === 'file-b') {
-      var w = n.slice(-1), f = e.target.files[0], v = q(r, w); if (!f) return;
-      stop(r, s);
-      var bad = function () { q(r, 'tools-' + w).style.display = 'none'; say(r, "This browser can't play clip " + w.toUpperCase() + '. Try Safari, or set the iPhone camera to Most Compatible (Settings, Camera, Formats).'); };
-      if (s.url[w]) URL.revokeObjectURL(s.url[w]);
-      s.url[w] = URL.createObjectURL(f); s.rel[w] = null; delete s.seek[w]; look(r, s); q(r, 'mark-' + w).textContent = 'This is ball release';
-      v.onloadedmetadata = function () {
-        if (!v.videoWidth) return bad();   // sound but no picture: this browser can't decode the video
-        q(r, 'scrub-' + w).max = v.duration; q(r, 'scrub-' + w).value = 0; q(r, 'tools-' + w).style.display = '';
-        show(r, s, w); say(r, 'Slide to ball release in clip ' + w.toUpperCase() + ', then mark it.'); v.currentTime = 0.001;
-      };
-      v.onseeked = function () { var want = s.seek[w]; delete s.seek[w]; if (want !== undefined && Math.abs(want - v.currentTime) > 0.004 && !s.playing) seek(r, s, w, want); };
-      v.onerror = bad;
-      v.src = s.url[w]; v.load();
+      var w = n.slice(-1), f = e.target.files[0]; if (!f) return;
+      q(r, 'pick-' + w) && (q(r, 'pick-' + w).value = '');
+      s.req[w]++; use(r, s, w, f);
+    } else if (n === 'pick-a' || n === 'pick-b') {
+      q(r, 'file-' + n.slice(-1)).value = '';
+      if (e.target.value) fetchClip(r, s, n.slice(-1), e.target.value);
+      else { s.req[n.slice(-1)]++; q(r, 'load-' + n.slice(-1)).textContent = ''; reset(r, s, n.slice(-1)); say(r, 'Pick ' + cap(n.slice(-1)) + '.'); }
     } else if (n === 'blend') look(r, s);
   });
   document.addEventListener('input', function (e) {
@@ -141,10 +181,18 @@ def _btn(name, label, value=None, cls="btn-outline-secondary", title=None):
     return ui.tags.button(label, attrs, class_=f"btn btn-sm {cls}")
 
 
-def _clip(w, name):
+def _clip(w, name, clips):
+    device = ui.tags.input({"data-ovl": f"file-{w}", "type": "file", "accept": "video/*", "aria-label": f"Clip {name} from this device"}, class_="form-control form-control-sm mt-1")
+    groups = {}
+    for group, label, link in clips:
+        groups.setdefault(group, []).append(ui.tags.option(label, value=link))
     return ui.div(
         {"data-ovl": f"clip-{w}"},
-        ui.tags.label(ui.strong(f"Clip {name}"), ui.tags.input({"data-ovl": f"file-{w}", "type": "file", "accept": "video/*"}, class_="form-control form-control-sm mt-1"), style="display:block;"),
+        ui.tags.label(ui.strong(f"Clip {name}"), ui.span({"data-ovl": f"load-{w}"}, class_="ms-2", style="color:var(--gbo-text-muted);"),
+                      ui.tags.select({"data-ovl": f"pick-{w}", "autocomplete": "off"}, ui.tags.option("Choose a clip", value=""),
+                                     *[ui.tags.optgroup(*opts, label=g) for g, opts in groups.items()], class_="form-select mt-1", style="max-width:none;") if clips else device,
+                      style="display:block;"),
+        ui.tags.details(ui.tags.summary("Use a video on this device instead", class_="text-muted small mt-2"), device) if clips else None,
         ui.div(
             {"data-ovl": f"tools-{w}", "style": "display:none;"},
             ui.div(ui.tags.input({"data-ovl": f"scrub-{w}", "type": "range", "min": "0", "max": "1", "step": "0.001", "value": "0", "aria-label": f"Move through clip {name}"}),
@@ -155,12 +203,14 @@ def _clip(w, name):
     )
 
 
-def overlay_ui():
+def overlay_ui(clips=(), left_out=0):
+    """clips: [(bullpen, label, link)] the pitcher's GBO clips to choose from.
+    left_out: how many aren't in Drive, so can't be used here."""
     opt = ui.tags.option
     return ui.div(
         ui.p("Pick two pitches filmed from the same spot, mark ball release in each, and watch them on top of each other. "
-             "Behind the mound or center field works best, with the phone on a tripod. "
-             "The clips stay on this device; nothing is uploaded.", class_="text-muted small"),
+             "Two clips from the same bullpen usually work best, since the camera has to be in the same spot. "
+             "Behind the mound on a tripod shows the tunnel best.", class_="text-muted small"),
         ui.div(
             ui.tags.video({"data-ovl": "a", "playsinline": "", "preload": "auto"}, muted=True),
             ui.tags.video({"data-ovl": "b", "playsinline": "", "preload": "auto"}, muted=True),
@@ -179,7 +229,8 @@ def overlay_ui():
                    _btn("nudge", "↑", "0,-2,0", title="Move clip B up"), _btn("nudge", "↓", "0,2,0", title="Move clip B down"),
                    _btn("nudge", "Smaller", "0,0,-0.01"), _btn("nudge", "Bigger", "0,0,0.01"), _btn("nudge", "Reset", "0,0,0"), class_="gbo-ovl-row"),
         ),
-        _clip("a", "A"), _clip("b", "B"),
+        ui.p(f"{left_out} clip{'s' if left_out != 1 else ''} saved outside Drive can't be used here.", class_="text-muted small mb-0") if left_out else None,
+        _clip("a", "A", clips), _clip("b", "B", clips),
         ui.div(ui.tags.label("Camera frames per second"),
                ui.tags.select({"data-ovl": "fps"}, opt("30", value="30"), opt("60", value="60", selected=""), opt("120", value="120"), opt("240 (slo-mo)", value="240"), class_="form-select form-select-sm"), class_="gbo-ovl-row"),
         class_="gbo-ovl",
