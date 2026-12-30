@@ -12,15 +12,15 @@ has a hover tooltip. Optional dashed team-average reference line, labeled.
 import math
 from html import escape
 
-W, H = 640, 220
-PAD_L, PAD_R, PAD_T, PAD_B = 52, 132, 18, 34
+FULL = (640, 220, 52, 132, 18, 34)   # W, H, PAD_L, PAD_R, PAD_T, PAD_B
+PHONE = (320, 210, 38, 20, 26, 30)   # same, for narrow=True: drawn near a phone's real width so text stays readable
 
 
 def _fmt(v, unit):
     if unit == "s":
         return f"{v:.2f}s"
-    if unit == "kcal":
-        return f"{v:,.0f} kcal"
+    if unit in ("kcal", "rpm"):
+        return f"{v:,.0f} {unit}"
     if unit in ("°", "%"):
         return f"{v:.1f}{unit}"
     return f"{v:.1f} {unit}".strip()
@@ -42,8 +42,10 @@ def _nice_ticks(lo, hi, n=4):
     return ticks
 
 
-def render_svg(points, unit="", team_avg=None, name=""):
-    """points: [(date, value)] oldest first. Returns an SVG string."""
+def render_svg(points, unit="", team_avg=None, name="", narrow=False):
+    """points: [(date, value)] oldest first. Returns an SVG string.
+    narrow: the phone version (no team-average label room)."""
+    W, H, PAD_L, PAD_R, PAD_T, PAD_B = PHONE if narrow else FULL
     if not points:
         return ""
     vals = [v for _, v in points] + ([team_avg] if team_avg is not None else [])
@@ -78,8 +80,17 @@ def render_svg(points, unit="", team_avg=None, name=""):
     if len(points) > 6:
         step = (len(points) - 1) / 5
         idx = sorted({round(k * step) for k in range(6)})
+    if narrow:   # first and last dates, plus any between with room for them
+        kept = [0]
+        for i in range(1, len(points) - 1):
+            if X(i) - X(kept[-1]) >= 84 and X(len(points) - 1) - X(i) >= 84:
+                kept.append(i)
+        idx = kept + ([len(points) - 1] if len(points) > 1 else [])
     for i in idx:
-        out.append(f'<text x="{X(i):.1f}" y="{H - 10}" text-anchor="middle" class="axis">'
+        anchor = "middle"
+        if narrow and len(points) > 1:
+            anchor = "start" if i == 0 else ("end" if i == len(points) - 1 else "middle")
+        out.append(f'<text x="{X(i):.1f}" y="{H - 10}" text-anchor="{anchor}" class="axis">'
                    + points[i][0].strftime("%b %-d '%y") + '</text>')
 
     if len(points) > 1:
@@ -90,7 +101,12 @@ def render_svg(points, unit="", team_avg=None, name=""):
         out.append(f'<g class="pt"><title>{tip}</title><circle cx="{X(i):.1f}" cy="{Y(v):.1f}" r="12" class="hit"/>'
                    f'<circle cx="{X(i):.1f}" cy="{Y(v):.1f}" r="4.5" class="dot"/></g>')
     lx, ly = X(len(points) - 1), Y(points[-1][1])
-    out.append(f'<text x="{lx + 10:.1f}" y="{ly - 8:.1f}" class="last">{escape(_fmt(points[-1][1], unit))}</text>')
+    at = f'x="{lx + 10:.1f}" y="{ly - 8:.1f}"'
+    if narrow:   # under the dot when the line comes down to it, with a card-colored edge so the line never cuts through
+        below = len(points) > 1 and points[-2][1] > points[-1][1] and ly + 20 < H - PAD_B
+        spot = f'x="{lx:.1f}" text-anchor="middle"' if len(points) == 1 else f'x="{lx + 8:.1f}" text-anchor="end"'
+        at = f'{spot} y="{ly + (20 if below else -11):.1f}" style="paint-order:stroke;stroke:var(--gbo-bg-card);stroke-width:4px"'
+    out.append(f'<text {at} class="last">{escape(_fmt(points[-1][1], unit))}</text>')
     out.append("</svg>")
     return "".join(out)
 

@@ -471,7 +471,8 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             diff = points[-1][1] - points[0][1]
             change = ui.p(f"{'+' if diff > 0 else ''}{_fmt(diff, unit, dp)} from {_day(points[0][0])} to {_day(points[-1][0])}.", class_="mb-2")
         return ui_helpers.card(
-            ui.HTML(progress_chart.render_svg([(d, v) for d, v, _n, _src in points], unit=unit, name=f"{t} {label}")),
+            *[ui.div(ui.HTML(progress_chart.render_svg([(d, v) for d, v, _n, _src in points], unit=unit, name=f"{t} {label}", narrow=narrow)), class_=cls)
+              for narrow, cls in ((False, "d-none d-md-block"), (True, "d-md-none"))],
             change or ui.p("One bullpen so far. The line starts with the next one.", class_="text-muted"),
             ui_helpers.render_dict_table(table),
             ui.p("Needs at least 5 pitches with both the called spot and where it went. " + ("Smaller is better." if m == "miss" else "Higher is better."), class_="text-muted small mb-0") if m in ("miss", "exec") else None,
