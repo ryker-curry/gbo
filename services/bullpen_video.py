@@ -13,7 +13,7 @@ import re
 
 from sqlalchemy.orm import joinedload
 
-from models import BullpenPitch, BullpenSession, BullpenType, Video
+from models import BullpenPitch, BullpenSession, BullpenType, CommandPitch, Video
 
 
 KINDS = ("session", "clip", "pitch")
@@ -47,12 +47,21 @@ def _by_number(pitches):
     return out
 
 
-def clip_info(v, logged=None):
+def tracked_pitches(db, bullpen_ids):
+    """{(bullpen_id, pitch_number): CommandPitch} -- velo and called vs actual spot."""
+    if not bullpen_ids:
+        return {}
+    return _by_number(db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type))
+                      .filter(CommandPitch.bullpen_id.in_(list(bullpen_ids))).order_by(CommandPitch.command_pitch_id).all())
+
+
+def clip_info(v, logged=None, tracked=None):
     """How to show one clip: {"label", "pitch_type", "detail"}. logged: the
     logged pitch with the same number in the same session, if there is one;
     its type is used when the clip has none. Its notes are left out on
-    purpose: players see this too, and staff write them in the pitch log."""
-    kind = v.pitch_type or (logged.pitch_type if logged else None)
+    purpose: players see this too, and staff write them in the pitch log.
+    tracked: the same pitch from the Command Tracker, if it was tracked there."""
+    kind = v.pitch_type or (logged.pitch_type if logged else None) or (tracked.pitch_type if tracked else None)
     kind = kind.type_name if kind else None
     name = v.description or "Clip"
     if v.pitch_number:
@@ -65,7 +74,20 @@ def clip_info(v, logged=None):
             detail.append(f"logged as {logged.pitch_type.type_name}")
         if logged.target_zone is not None:
             detail.append("intended: bury" if logged.target_zone == 0 else f"intended zone {logged.target_zone}")
-    return {"label": label, "pitch_type": kind, "detail": ("Logged pitch: " + ", ".join(detail)) if detail else None}
+    said = ["Logged pitch: " + ", ".join(detail)] if detail else []
+    detail = []
+    # A clip labeled one pitch and tracked as another isn't the same pitch, so show no numbers.
+    if tracked is not None and tracked.pitch_type and tracked.pitch_type.type_name != kind:
+        said.append(f"Pitch #{v.pitch_number} was tracked as a {tracked.pitch_type.type_name}, so check this clip's label")
+    elif tracked is not None:
+        if tracked.velocity is not None:
+            detail.append(f"{float(tracked.velocity):.1f} mph")
+        if tracked.miss_distance is not None:
+            miss = float(tracked.miss_distance)
+            detail.append("hit the spot" if miss < 0.05 else f"missed the spot by {miss:.1f} in" + (f" ({tracked.miss_direction})" if tracked.miss_direction else ""))
+    if detail:
+        said.append("Tracked: " + ", ".join(detail))
+    return {"label": label, "pitch_type": kind, "detail": ". ".join(said) or None}
 
 
 def clip_order(v):
@@ -122,10 +144,13 @@ def session_ids_with_video(db, player_ids):
 
 
 def video_by_date(db, player_id):
-    """[(date or None, [{"label", "url", "bullpen_id", "kind", "pitch_type", "detail"}, ...]), ...], newest
+    """[(date or None, [{"label", "url", "bullpen_id", "kind", "pitch_type", "detail",
+    "video_id", "pitch_id", "starred", "session_type"}, ...]), ...], newest
     date first, undated last. bullpen_id is None for a clip with no session.
     The same video saved twice on one date is listed once."""
-    sessions = {b.bullpen_id: b for b in db.query(BullpenSession).filter(BullpenSession.player_id == player_id)}
+    sessions = {b.bullpen_id: b for b in db.query(BullpenSession).options(joinedload(BullpenSession.bullpen_type))
+                .filter(BullpenSession.player_id == player_id)}
+    tracked = tracked_pitches(db, sessions)
     pitches = _session_pitches(db, sessions) if sessions else []
     logged = _by_number(pitches)
     found = []
@@ -134,12 +159,14 @@ def video_by_date(db, player_id):
             found.append((b.session_date, 0, (), {"label": "Full session video", "pitch_type": None, "detail": None}, b.video_url, b.bullpen_id))
     for v in _general_clips(db).options(joinedload(Video.pitch_type)).filter(Video.player_id == player_id):
         b = sessions.get(v.bullpen_id)
-        info = clip_info(v, logged.get((b.bullpen_id, v.pitch_number)) if b else None)
+        at = (b.bullpen_id, v.pitch_number) if b else None
+        info = clip_info(v, logged.get(at), tracked.get(at))
+        info.update(video_id=v.video_id, starred=bool(v.starred))
         found.append((b.session_date if b else v.recorded_date, 1, clip_order(v), info, v.video_url, b.bullpen_id if b else None))
     for p in pitches:
         if p.video_url:
             kind = p.pitch_type.type_name if p.pitch_type else None
-            info = {"label": f"Pitch #{p.pitch_number}" + (f" ({kind})" if kind else ""), "pitch_type": kind, "detail": None}
+            info = {"label": f"Pitch #{p.pitch_number}" + (f" ({kind})" if kind else ""), "pitch_type": kind, "detail": None, "pitch_id": p.bullpen_pitch_id}
             found.append((sessions[p.bullpen_id].session_date, 2, (p.pitch_number,), info, p.video_url, p.bullpen_id))
     found.sort(key=lambda x: (x[1], x[2]))
     by_date, seen = {}, set()
@@ -152,9 +179,14 @@ def video_by_date(db, player_id):
         if key in seen:
             continue
         seen.add(key)
-        by_date.setdefault(day, []).append({**info, "url": url, "bullpen_id": bullpen_id, "kind": KINDS[kind]})
+        by_date.setdefault(day, []).append({"video_id": None, "pitch_id": None, "starred": False,
+                                             "session_type": _type_name(sessions.get(bullpen_id)), **info, "url": url, "bullpen_id": bullpen_id, "kind": KINDS[kind]})
     dated = sorted((d for d in by_date if d is not None), reverse=True)
     return [(d, by_date[d]) for d in dated + ([None] if None in by_date else [])]
+
+
+def _type_name(b):
+    return b.bullpen_type.type_name if b is not None and b.bullpen_type else None
 
 
 def session_for_video(db, player_id, day, user_id):

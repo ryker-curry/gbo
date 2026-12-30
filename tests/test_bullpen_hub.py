@@ -1,0 +1,116 @@
+"""Bullpen Dashboard data (services/bullpen_hub.py): in-memory SQLite."""
+import datetime as dt
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import models as m
+from services import bullpen_hub as hub
+
+D1, D2, D3 = dt.date(2026, 9, 1), dt.date(2026, 10, 1), dt.date(2026, 11, 1)
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite://")
+    m.Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine)()
+    s.add_all([
+        m.Player(player_id=1, team_id=1, first_name="A", last_name="One", is_pitcher=True, active=True),
+        m.Player(player_id=2, team_id=1, first_name="B", last_name="Two", is_pitcher=True, active=True),
+        m.PitchType(pitch_type_id=1, type_name="4-Seam Fastball", display_order=1),
+        m.PitchType(pitch_type_id=2, type_name="Slider", display_order=2),
+        m.BullpenType(bullpen_type_id=1, type_name="Standard Bullpen", display_order=1),
+        m.BullpenType(bullpen_type_id=2, type_name="Short Box", display_order=2),
+        m.User(user_id=10, organization_id=1, email="c", first_name="Pat", last_name="Coach", role_id=1, active=True),
+        m.User(user_id=11, organization_id=1, email="p", first_name="A", last_name="One", role_id=2, active=True, player_id=1),
+    ])
+    for bid, pid, kind, day in ((1, 1, 1, D1), (2, 1, 1, D2), (3, 1, 2, D3), (4, 2, 1, D1)):
+        s.add(m.BullpenSession(bullpen_id=bid, player_id=pid, bullpen_type_id=kind, session_date=day, created_by_user_id=10))
+    n = 0
+    for bid, velo, miss, count in ((1, 88, 10, 5), (2, 90, 8, 5), (3, 75, 6, 5)):
+        for i in range(count):
+            n += 1
+            s.add(m.CommandPitch(command_pitch_id=n, bullpen_id=bid, pitch_number=i + 1, pitch_type_id=1, velocity=velo,
+                                 intended_x=0, intended_z=2.5, actual_x=0, actual_z=2.5, miss_distance=miss, horizontal_miss=miss, vertical_miss=0,
+                                 within_command_target=miss <= 8))
+    s.add(m.Video(video_id=1, player_id=1, bullpen_id=1, recorded_date=D1, video_url="https://x/1", pitch_number=2))
+    s.add(m.Video(video_id=2, player_id=2, bullpen_id=4, recorded_date=D1, video_url="https://x/2"))
+    s.commit()
+    yield s
+    s.close()
+
+
+def test_sessions_and_progress(db):
+    rows = hub.sessions(db, 1, hub.flat_clips(db, 1))
+    assert [r["bullpen_id"] for r in rows] == [3, 2, 1]
+    assert rows[1]["fb_velo"] == 90 and rows[1]["miss"] == 8 and rows[1]["pitches"] == 5
+    assert rows[2]["clips"] == 1
+    # Short box stays out unless asked for
+    assert hub.progress_points(rows, "4-Seam Fastball", "velo") == [(D1, 88.0, 5, "Radar"), (D2, 90.0, 5, "Radar")]
+    assert len(hub.progress_points(rows, "4-Seam Fastball", "velo", full_only=False)) == 3
+    assert hub.progress_options(rows) == {"4-Seam Fastball": ["velo", "velo_max", "miss", "exec"]}
+
+
+def test_under_five_located_pitches_is_blank(db):
+    db.query(m.CommandPitch).filter(m.CommandPitch.bullpen_id == 1, m.CommandPitch.pitch_number == 5).delete()
+    db.commit()
+    first = hub.sessions(db, 1)[-1]
+    assert first["miss"] is None and first["by_type"]["4-Seam Fastball"]["miss"] is None
+    assert first["by_type"]["4-Seam Fastball"]["exec"] is None and first["fb_velo"] == 88
+
+
+def test_clip_picks_up_the_tracked_pitch(db):
+    clip = hub.flat_clips(db, 1)[0]
+    assert clip["key"] == "clip_1" and clip["pitch_type"] == "4-Seam Fastball" and "88.0 mph" in clip["detail"]
+
+
+def test_notes_stay_with_their_pitcher(db):
+    assert not hub.add_note(db, 1, 10, "  ", video_id=1)
+    assert not hub.add_note(db, 1, 10, "wrong guy", video_id=2)      # another pitcher's clip
+    assert not hub.add_note(db, 1, 10, "wrong guy", bullpen_id=4)
+    assert hub.add_note(db, 1, 10, "Stay tall", video_id=1) and hub.add_note(db, 1, 11, "Felt good", bullpen_id=2)
+    notes = hub.notes(db, 1)
+    assert {n["text"]: n["by_pitcher"] for n in notes} == {"Stay tall": False, "Felt good": True}
+    assert hub.notes(db, 2) == []
+    coach_note = next(n["id"] for n in notes if not n["by_pitcher"])
+    assert not hub.remove_note(db, 1, coach_note, 11)                # not his to remove
+    assert not hub.remove_note(db, 2, coach_note, 10)
+    assert hub.remove_note(db, 1, coach_note, 10)
+    assert [n["text"] for n in hub.notes(db, 1)] == ["Felt good"]
+
+
+def test_star(db):
+    assert not hub.set_star(db, 1, 2, True)
+    assert hub.set_star(db, 1, 1, True) and hub.flat_clips(db, 1)[0]["starred"]
+
+
+def _rapsodo(db, bullpen_id, count, velo, start=1):
+    for i in range(count):
+        db.add(m.RapsodoPitch(player_id=1, import_id=1, bullpen_id=bullpen_id, pitch_number=start + i, pitch_type_id=1, velocity=velo, vb_spin=15))
+    db.commit()
+
+
+def test_velo_uses_one_device_per_bullpen(db):
+    _rapsodo(db, 2, 3, 95)            # 3 Rapsodo vs 5 radar: radar wins, nothing blended
+    s = hub.sessions(db, 1)[1]
+    assert s["velo_source"] == "Radar" and s["fb_velo"] == 90 and s["fb_max"] == 90
+    assert hub.progress_points([s], "4-Seam Fastball", "ivb") == [(D2, 15.0, 3, None)]   # 3 measured, not 5
+    _rapsodo(db, 1, 6, None)          # Rapsodo rows with no velo don't hide the radar
+    assert hub.sessions(db, 1)[2]["fb_velo"] == 88
+
+
+def test_clip_note_survives_its_bullpen(db):
+    hub.add_note(db, 1, 10, "Stay tall", video_id=1)
+    assert db.query(m.BullpenFeedback).one().bullpen_id is None
+
+
+def test_mislabeled_clip_shows_no_numbers(db):
+    db.query(m.Video).filter(m.Video.video_id == 1).update({"pitch_type_id": 2})
+    db.commit()
+    detail = hub.flat_clips(db, 1)[0]["detail"]
+    assert "tracked as a 4-Seam Fastball" in detail and "mph" not in detail

@@ -51,10 +51,11 @@ pitcher's command sessions is a deliberate not-yet, revisit once
 there's more fall-ball command data to look at (intrasquads start the
 week of Sep 7 2026).
 
-Dec 2026 addition: "Bullpen video" lists every video a pitcher has by date,
-whether or not a session exists, and pitchers with only video are in the
-picker. Sessions with video but no pitch data can be opened too; they show
-just that day's video.
+Dec 2026 rebuild (Ryker: "make the bullpen dashboard the best that it can
+be"): the pitcher picker stays at the top and the page is tabs. Overview,
+Video, Compare and Progress come from bullpen_hub_display.py, shared with My
+Bullpens. "Session details" holds the Rapsodo and command views described
+above, unchanged. A deep link picks that pitcher and opens Session details.
 """
 
 from shiny import module, ui, render, reactive, req
@@ -67,8 +68,9 @@ import scout_mode
 import ui_helpers
 import bullpen_dashboard_display
 import command_dashboard_display
-from services.bullpen_video import only_pitch_type, pitch_types_in, player_ids_with_video, session_ids_with_video, video_by_date
-from video_helpers import render_clip_list, render_video_by_date
+import bullpen_hub_display
+from services.bullpen_video import player_ids_with_video, session_ids_with_video, video_by_date
+from video_helpers import render_clip_list
 
 ALLOWED_STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst")
 
@@ -137,19 +139,17 @@ def _sessions_with_tracked_data(db, allowed_player_ids):
     return sessions_by_id, rapsodo_ids, command_ids
 
 
+def _players(db, ids):
+    return {p.player_id: p for p in db.query(Player).filter(Player.player_id.in_(ids))} if ids else {}
+
+
 @module.ui
 def bullpen_dashboard_ui():
     return ui.div(
         ui_helpers.page_header("Bullpen Dashboard"),
         ui.output_ui("access_gate"),
         ui.output_ui("pitcher_picker"),
-        ui.output_ui("session_picker"),
-        ui.output_ui("dashboard_header"),
-        ui.output_ui("dash_overall_controls_slot"),
-        ui.output_ui("dash_session_controls_slot"),
-        ui.output_ui("dash_command_controls_slot"),
-        ui.output_ui("bullpen_video"),
-        ui.output_ui("bullpen_video_list"),
+        ui.output_ui("dash_tabs"),
         ui_helpers.page_footer(),
     )
 
@@ -165,12 +165,23 @@ def bullpen_dashboard_server(input, output, session, app_state):
         if incoming is not None:
             _target_bullpen_id.set(incoming)
             app_state.deep_link_bullpen_id.set(None)
+            ui.update_navs("dash_tab", selected="session")
 
     @reactive.effect
     @reactive.event(input.open_dashboard_btn)
     def _open_from_picker():
         req("session_select" in input)
         _target_bullpen_id.set(int(input.session_select()))
+
+    @reactive.effect
+    @reactive.event(input.pitcher_select)
+    def _pitcher_changed():
+        """Another pitcher was picked: close the session that was open."""
+        target = _target_bullpen_id()
+        if target is not None:
+            b = _resolved()["sessions_by_id"].get(target)
+            if b is None or str(b.player_id) != input.pitcher_select():
+                _target_bullpen_id.set(None)
 
     @reactive.effect
     @reactive.event(input.change_session_btn)
@@ -215,17 +226,19 @@ def bullpen_dashboard_server(input, output, session, app_state):
                 "sessions_by_id": {},
                 "rapsodo_bullpen_ids": set(),
                 "command_bullpen_ids": set(),
-                "video_players": {},
+                "players": {},
                 "target_bullpen_id": None,
                 "invalid_target": False,
             }
             if not allowed_player_ids:
                 return result
+            with_bullpen = {row[0] for row in db.query(BullpenSession.player_id).filter(BullpenSession.player_id.in_(allowed_player_ids)).distinct()}
             sessions_by_id, rapsodo_ids, command_ids = _sessions_with_tracked_data(db, allowed_player_ids)
             result["rapsodo_bullpen_ids"] = rapsodo_ids
             result["command_bullpen_ids"] = command_ids
             if scout_mode._is_scout_session(db):   # Guest login: video links are hidden, so list no video either
                 result["sessions_by_id"] = sessions_by_id
+                result["players"] = _players(db, with_bullpen)
                 return _with_target(result)
             video_session_ids = session_ids_with_video(db, allowed_player_ids)
             video_only = video_session_ids - set(sessions_by_id)
@@ -235,9 +248,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
                           .filter(BullpenSession.bullpen_id.in_(video_only))):
                     sessions_by_id[b.bullpen_id] = b
                 sessions_by_id = dict(sorted(sessions_by_id.items(), key=lambda kv: kv[1].session_date, reverse=True))
-            video_player_ids = player_ids_with_video(db, allowed_player_ids, video_session_ids)
-            if video_player_ids:
-                result["video_players"] = {p.player_id: p for p in db.query(Player).filter(Player.player_id.in_(video_player_ids))}
+            result["players"] = _players(db, with_bullpen | set(player_ids_with_video(db, allowed_player_ids, video_session_ids)))
             result["sessions_by_id"] = sessions_by_id
             return _with_target(result)
         finally:
@@ -256,8 +267,8 @@ def bullpen_dashboard_server(input, output, session, app_state):
                 if app_state.role_name() == "Player" else ui.p("You don't have access to this page.", class_="text-danger")
         if not resolved["allowed_player_ids"]:
             return ui_helpers.empty_state("No pitchers to show yet." if app_state.sees_full_roster() else "No pitchers are currently assigned to you.")
-        if not resolved["sessions_by_id"] and not resolved["video_players"]:
-            return ui_helpers.empty_state("No bullpen sessions with tracked data or video yet. Import Rapsodo data, or log a session on the Command Tracker page, first.")
+        if not resolved["players"]:
+            return ui_helpers.empty_state("No bullpens or bullpen video yet.")
         return None
 
     @render.ui
@@ -268,26 +279,64 @@ def bullpen_dashboard_server(input, output, session, app_state):
             return None
 
         resolved = _resolved()
-        if not resolved["allowed_player_ids"] or not (resolved["sessions_by_id"] or resolved["video_players"]):
+        if not resolved["allowed_player_ids"] or not resolved["players"]:
             return None
-        if resolved["target_bullpen_id"] is not None:
-            return None  # a target is already open -- no picker needed
-
         warning = None
         if resolved["invalid_target"]:
             warning = ui.p("That session either doesn't exist, has no tracked data yet, or you don't have access to it.", class_="text-warning")
 
-        pitchers_by_id = dict(resolved["video_players"])
-        for b in resolved["sessions_by_id"].values():
-            if b.player and b.player_id not in pitchers_by_id:
-                pitchers_by_id[b.player_id] = b.player
+        pitchers_by_id = resolved["players"]
         sorted_ids = sorted(pitchers_by_id, key=lambda pid: (pitchers_by_id[pid].last_name, pitchers_by_id[pid].first_name))
         choices = {str(pid): f"{pitchers_by_id[pid].first_name} {pitchers_by_id[pid].last_name}" for pid in sorted_ids}
 
-        children = [c for c in [warning] if c]
-        children.append(ui.p(ui.strong("Select a pitcher")))
-        children.append(ui.input_select("pitcher_select", None, choices=choices))
-        return ui.div(*children)
+        # An open session decides the pitcher (deep links); otherwise keep the current pick.
+        with reactive.isolate():
+            now = input.pitcher_select() if "pitcher_select" in input else None
+        if resolved["target_bullpen_id"] is not None:
+            now = str(resolved["sessions_by_id"][resolved["target_bullpen_id"]].player_id)
+        return ui.div(warning, ui.input_select("pitcher_select", "Pitcher", choices=choices, selected=now if now in choices else None))
+
+    @reactive.calc
+    def _player_id():
+        """The pitcher on screen, checked against who this user may see."""
+        if not app_state.is_authenticated():
+            return None
+        resolved = _resolved()
+        if not resolved["allowed_player_ids"]:
+            return None
+        if resolved["target_bullpen_id"] is not None:
+            return resolved["sessions_by_id"][resolved["target_bullpen_id"]].player_id
+        if "pitcher_select" not in input or not input.pitcher_select():
+            return None
+        player_id = int(input.pitcher_select())
+        return player_id if player_id in resolved["allowed_player_ids"] else None
+
+    _hub = bullpen_hub_display.register_bullpen_hub(input, output, session, app_state, _player_id)
+    _ready = reactive.Value(False)
+
+    @reactive.effect
+    def _sync_ready():
+        _ready.set(_player_id() is not None)
+
+    @render.ui
+    def dash_tabs():
+        """Drawn once a pitcher is known, then left alone, so changing
+        pitcher keeps you on the same tab."""
+        if not _ready():
+            return None
+        with reactive.isolate():
+            start = "session" if _target_bullpen_id() is not None else "overview"
+        return ui.navset_tab(
+            ui.nav_panel("Overview", ui.div(_hub["overview"], class_="mt-3"), value="overview"),
+            ui.nav_panel("Video", ui.div(_hub["video"], class_="mt-3"), value="video"),
+            ui.nav_panel("Compare", ui.div(_hub["compare"], class_="mt-3"), value="compare"),
+            ui.nav_panel("Progress", ui.div(_hub["progress"], class_="mt-3"), value="progress"),
+            ui.nav_panel("Session details", ui.div(
+                ui.output_ui("session_picker"), ui.output_ui("dashboard_header"),
+                ui.output_ui("dash_overall_controls_slot"), ui.output_ui("dash_session_controls_slot"),
+                ui.output_ui("dash_command_controls_slot"), ui.output_ui("bullpen_video"), class_="mt-3"), value="session"),
+            id="dash_tab", selected=start,
+        )
 
     @render.ui
     def session_picker():
@@ -306,7 +355,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
             bid: b for bid, b in resolved["sessions_by_id"].items() if b.player_id == target_player_id
         }
         if not pitcher_sessions_by_id:
-            return None
+            return ui_helpers.empty_state("No sessions with pitch data or video for this pitcher yet.")
 
         def _label(bid):
             b = pitcher_sessions_by_id[bid]
@@ -455,68 +504,25 @@ def bullpen_dashboard_server(input, output, session, app_state):
 
     @render.ui
     def bullpen_video():
-        """Every video for the chosen pitcher by date -- or, with a session
-        open, that day's video that the Rapsodo section above isn't already
-        showing."""
+        """That day's video for the open session, minus what the Rapsodo
+        section above already shows. All video by pitch type: Video tab."""
         if not app_state.is_authenticated():
             return None
         if app_state.role_name() != "Player" and app_state.role_name() not in ALLOWED_STAFF_ROLES:
             return None
         resolved = _resolved()
-        if not resolved["allowed_player_ids"]:
-            return None
         bullpen_id = resolved["target_bullpen_id"]
-        if bullpen_id is not None:
-            player_id = resolved["sessions_by_id"][bullpen_id].player_id
-        else:
-            req("pitcher_select" in input)
-            player_id = int(input.pitcher_select())
-        if player_id not in resolved["allowed_player_ids"]:
-            return None
-        db = get_session()
-        try:
-            groups = video_by_date(db, player_id)
-        finally:
-            db.close()
         if bullpen_id is None:
-            types = pitch_types_in(groups)
-            if not groups:
-                body = ui_helpers.empty_state("No bullpen video for this pitcher yet.")
-            elif not types:
-                body = render_video_by_date(groups)
-            else:   # list drawn by bullpen_video_list, so picking a type keeps the picker
-                body = ui.input_select("video_type", "Pitch type", choices={"": "All video"} | {t: t for t in types})
-        else:
-            day = resolved["sessions_by_id"][bullpen_id].session_date
-            shown_above = bullpen_id in resolved["rapsodo_bullpen_ids"]
-            clips = [c for c in dict(groups).get(day, [])
-                     if not (shown_above and c["bullpen_id"] == bullpen_id and c["kind"] != "pitch")]
-            if not clips:
-                return None
-            body = render_clip_list(clips)
-        return ui.div(ui.h5("Bullpen video", class_="gbo-section-title mt-4"), body)
-
-    @render.ui
-    def bullpen_video_list():
-        """The by-date list when some clips are labeled with a pitch type."""
-        if not app_state.is_authenticated():
             return None
-        if app_state.role_name() != "Player" and app_state.role_name() not in ALLOWED_STAFF_ROLES:
-            return None
-        resolved = _resolved()
-        if not resolved["allowed_player_ids"] or resolved["target_bullpen_id"] is not None:
-            return None
-        req("pitcher_select" in input)
-        player_id = int(input.pitcher_select())
-        if player_id not in resolved["allowed_player_ids"]:
-            return None
+        b = resolved["sessions_by_id"][bullpen_id]
         db = get_session()
         try:
-            groups = video_by_date(db, player_id)
+            groups = video_by_date(db, b.player_id)
         finally:
             db.close()
-        types = pitch_types_in(groups)
-        if not types:
-            return None   # bullpen_video already shows the plain list
-        chosen = input.video_type() if "video_type" in input else ""
-        return render_video_by_date(only_pitch_type(groups, chosen) if chosen in types else groups)
+        shown_above = bullpen_id in resolved["rapsodo_bullpen_ids"]
+        clips = [c for c in dict(groups).get(b.session_date, [])
+                 if not (shown_above and c["bullpen_id"] == bullpen_id and c["kind"] != "pitch")]
+        if not clips:
+            return None
+        return ui.div(ui.h5("Bullpen video", class_="gbo-section-title mt-4"), render_clip_list(clips))

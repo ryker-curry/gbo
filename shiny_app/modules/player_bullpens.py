@@ -30,6 +30,10 @@ this section already reuses bullpen_dashboard_display.py. Previously a
 pitcher with zero Rapsodo sessions never saw this section at all, even
 with command-tracked bullpens on record -- see bp_dashboard_body's own
 docstring for the gating details.
+
+Dec 2026: the page is tabs now. Overview, Video, Compare and Progress come
+from bullpen_hub_display.py (shared with the Bullpen Dashboard); everything
+described above is the "Sessions" tab.
 """
 
 from shiny import module, ui, render, reactive, req
@@ -38,13 +42,14 @@ from sqlalchemy.orm import joinedload
 
 from database import get_session
 from models import Player, User, BullpenSession, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
-from services.bullpen_video import logged_pitches, only_pitch_type, pitch_types_in, video_by_date
+from services.bullpen_video import logged_pitches, video_by_date
 from services.drive_video_service import session_clips
 from video_helpers import render_session_clips, render_video_by_date, render_video_clip
 
 import ui_helpers
 import chart_helpers
 import bullpen_dashboard_display
+import bullpen_hub_display
 import command_dashboard_display
 import bullpen_chart_helpers
 from bullpen_chart_helpers import (
@@ -112,7 +117,7 @@ def _summarize(b):
 def player_bullpens_ui():
     return ui.div(
         ui_helpers.page_header("My Bullpens"),
-        ui.output_ui("body"),
+        ui.output_ui("my_tabs"),
         ui_helpers.page_footer(),
     )
 
@@ -283,33 +288,32 @@ def player_bullpens_server(input, output, session, app_state):
         finally:
             db.close()
 
-    # --- Video by pitch type (Dec 2026): only once some clips are labeled ---
-    def _my_video():
+    # --- Tabs shared with the coaches' Bullpen Dashboard (Dec 2026) ---
+    @reactive.calc
+    def _my_pitcher_id():
         if not app_state.is_authenticated() or app_state.role_name() != "Player":
-            return []
+            return None
         db = get_session()
         try:
             my_player = _my_player(db)
-            return video_by_date(db, my_player.player_id) if my_player is not None else []
+            return my_player.player_id if my_player is not None and my_player.is_pitcher else None
         finally:
             db.close()
 
-    @render.ui
-    def video_type_picker():
-        _refresh_tick()
-        types = pitch_types_in(_my_video())
-        if not types:
-            return None
-        return ui.input_select("video_type", "Watch one pitch type", choices={"": "Choose a pitch type"} | {t: t for t in types})
+    _hub = bullpen_hub_display.register_bullpen_hub(input, output, session, app_state, _my_pitcher_id)
 
     @render.ui
-    def video_type_list():
-        _refresh_tick()
-        req("video_type" in input)
-        if not input.video_type():
-            return None
-        groups = only_pitch_type(_my_video(), input.video_type())
-        return ui.div(render_video_by_date(groups), ui.hr()) if groups else None
+    def my_tabs():
+        if _my_pitcher_id() is None:
+            return ui.output_ui("body")   # says why there's nothing to show
+        return ui.navset_tab(
+            ui.nav_panel("Overview", ui.div(_hub["overview"], class_="mt-3"), value="overview"),
+            ui.nav_panel("Video", ui.div(_hub["video"], class_="mt-3"), value="video"),
+            ui.nav_panel("Compare", ui.div(_hub["compare"], class_="mt-3"), value="compare"),
+            ui.nav_panel("Progress", ui.div(_hub["progress"], class_="mt-3"), value="progress"),
+            ui.nav_panel("Sessions", ui.div(ui.output_ui("body"), class_="mt-3"), value="sessions"),
+            id="my_tab",
+        )
 
     @render.ui
     def body():
@@ -387,7 +391,7 @@ def player_bullpens_server(input, output, session, app_state):
             clips_by_session = session_clips(db, [b.bullpen_id for b in sessions])
             logged = logged_pitches(db, [b.bullpen_id for b in sessions])
 
-            sections = [ui.output_ui("bp_dashboard_body"), ui.output_ui("video_type_picker"), ui.output_ui("video_type_list")]
+            sections = [ui.output_ui("bp_dashboard_body")]
 
             panels = []
             for idx, b in enumerate(sessions):

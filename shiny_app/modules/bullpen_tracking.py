@@ -571,7 +571,7 @@ def bullpen_tracking_server(input, output, session, app_state):
                 children.append(ui.accordion(
                     ui.accordion_panel(
                         "Delete this session",
-                        ui.p(f"This permanently deletes this bullpen session and all {pitch_count} pitch(es) logged in it. This can't be undone.", class_="text-warning small"),
+                        ui.p(f"This permanently deletes this bullpen session and all {pitch_count} pitch(es) logged in it, plus any feedback on the whole bullpen. This can't be undone.", class_="text-warning small"),
                         ui.input_checkbox("confirm_delete_bullpen", "Yes, I want to permanently delete this session", value=False),
                         ui.input_action_button("delete_bullpen_btn", "Delete session", class_="btn-danger btn-sm"),
                     ),

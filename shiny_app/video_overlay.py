@@ -1,0 +1,186 @@
+"""
+GBO -- Tunnel overlay (Dec 2026, Ryker: "overlay video to see pitch
+tunneling").
+
+Lays two clips on top of each other, lined up at ball release, in slow
+motion. Google Drive's player can't be stacked or synced, so the two clips
+are picked from the phone or computer and play straight from there: nothing
+is uploaded, and nothing is saved. Everything runs in the browser (the CSS
+and script are added once in app.py's page head, like pitch_replay).
+
+Only honest when the camera didn't move between the two pitches (tripod,
+same spot, same zoom). The nudge buttons fix small bumps, not a new angle.
+"""
+
+from shiny import ui
+
+OVERLAY_CSS = """
+.gbo-ovl-stage { position: relative; background: #000; border-radius: 10px; overflow: hidden; width: 100%; min-height: 180px; touch-action: manipulation; }
+.gbo-ovl-stage video { width: 100%; display: block; max-height: 72vh; object-fit: contain; }
+.gbo-ovl-stage video[data-ovl="b"] { position: absolute; inset: 0; height: 100%; max-height: none; }
+.gbo-ovl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.gbo-ovl-row label { font-size: .8rem; color: var(--gbo-text-muted); margin: 0; }
+.gbo-ovl-row input[type=range] { flex: 1 1 160px; min-width: 120px; accent-color: var(--gbo-crimson); }
+.gbo-ovl-clip { border: 1px solid var(--gbo-border); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.gbo-ovl-clip.on { border-color: var(--gbo-crimson); }
+.gbo-ovl-msg { font-size: .85rem; color: var(--gbo-text-muted); min-height: 1.3em; }
+.gbo-ovl .btn { min-height: 40px; }
+.gbo-ovl select { max-width: 170px; }
+"""
+
+OVERLAY_JS = r"""
+(function () {
+  if (window.__gboOvl) return; window.__gboOvl = true;
+  var states = new WeakMap();
+  var PRE = 0.5, POST = 0.8;
+  function q(r, n) { return r.querySelector('[data-ovl="' + n + '"]'); }
+  function st(r) {
+    var s = states.get(r);
+    if (!s) { s = { rel: { a: null, b: null }, url: {}, on: 'a', t: 0, playing: false, dx: 0, dy: 0, k: 1, seek: {} }; states.set(r, s); }
+    return s;
+  }
+  function say(r, m) { q(r, 'msg').textContent = m; }
+  function fps(r) { return +q(r, 'fps').value || 30; }
+  function both(s) { return s.rel.a !== null && s.rel.b !== null; }
+  function seek(r, s, w, t) {   // one seek at a time per clip, always ending on the newest request
+    var v = q(r, w); if (!v.duration || !isFinite(t)) return;
+    t = Math.min(Math.max(t, 0), Math.max(v.duration - 0.001, 0));
+    if (s.seek[w] !== undefined) { s.seek[w] = t; return; }
+    if (Math.abs(v.currentTime - t) < 0.0005) return;
+    s.seek[w] = t; v.currentTime = t;
+  }
+  function look(r, s) {
+    var b = q(r, 'b'), a = q(r, 'a'), over = both(s) && s.on === 'ab';
+    a.style.opacity = s.on === 'b' ? 0 : 1;
+    b.style.opacity = s.on === 'a' ? 0 : (over && q(r, 'blend').value !== 'difference' ? q(r, 'fade').value / 100 : 1);
+    b.style.mixBlendMode = over ? q(r, 'blend').value : 'normal';
+    b.style.transform = over ? 'translate(' + s.dx + 'px,' + s.dy + 'px) scale(' + s.k + ')' : 'none';
+    q(r, 'clip-a').classList.toggle('on', s.on === 'a'); q(r, 'clip-b').classList.toggle('on', s.on === 'b');
+    q(r, 'play-box').style.display = both(s) ? '' : 'none';
+  }
+  function range(r, s) {
+    var a = q(r, 'a'), b = q(r, 'b');
+    return [Math.max(-PRE, -s.rel.a, -s.rel.b), Math.min(POST, a.duration - s.rel.a, b.duration - s.rel.b)];
+  }
+  function at(r, s, t) {
+    var g = range(r, s); s.t = Math.min(Math.max(t, g[0]), g[1]);
+    seek(r, s, 'a', s.rel.a + s.t); seek(r, s, 'b', s.rel.b + s.t);
+    q(r, 'time').value = s.t; q(r, 'clock').textContent = (s.t >= 0 ? '+' : '') + s.t.toFixed(2) + ' s';
+  }
+  function stop(r, s) { s.playing = false; q(r, 'play').textContent = 'Play'; }
+  function play(r, s) {   // stepped by its own clock, so the two clips can't drift apart
+    if (s.playing) return stop(r, s);
+    s.playing = true; q(r, 'play').textContent = 'Pause'; var last = null;
+    (function tick(now) {
+      if (!s.playing) return;
+      if (!r.isConnected) return stop(r, s);
+      if (last !== null && s.seek.a === undefined && s.seek.b === undefined) {
+        var g = range(r, s), t = s.t + Math.min((now - last) / 1000, 0.25) * +q(r, 'speed').value;
+        at(r, s, t >= g[1] ? g[0] : t); last = now;
+      } else if (last === null) { last = now; }
+      requestAnimationFrame(tick);
+    })(performance.now());
+  }
+  function show(r, s, w) { stop(r, s); s.on = w; look(r, s); }
+  function mark(r, s, w) {
+    s.rel[w] = q(r, w).currentTime; q(r, 'mark-' + w).textContent = 'Release set. Set again';
+    if (both(s)) { show(r, s, 'ab'); var g = range(r, s); q(r, 'time').min = g[0]; q(r, 'time').max = g[1]; at(r, s, 0); say(r, 'Lined up at release. Press Play.'); }
+    else { var o = w === 'a' ? 'b' : 'a'; if (q(r, o).duration) { show(r, s, o); } say(r, 'Now find ball release in clip ' + o.toUpperCase() + '.'); }
+  }
+  function root(e) { return e.target.closest && e.target.closest('.gbo-ovl'); }
+  document.addEventListener('change', function (e) {
+    var r = root(e); if (!r) return; var s = st(r), n = e.target.getAttribute('data-ovl');
+    if (n === 'file-a' || n === 'file-b') {
+      var w = n.slice(-1), f = e.target.files[0], v = q(r, w); if (!f) return;
+      stop(r, s);
+      var bad = function () { q(r, 'tools-' + w).style.display = 'none'; say(r, "This browser can't play clip " + w.toUpperCase() + '. Try Safari, or set the iPhone camera to Most Compatible (Settings, Camera, Formats).'); };
+      if (s.url[w]) URL.revokeObjectURL(s.url[w]);
+      s.url[w] = URL.createObjectURL(f); s.rel[w] = null; delete s.seek[w]; look(r, s); q(r, 'mark-' + w).textContent = 'This is ball release';
+      v.onloadedmetadata = function () {
+        if (!v.videoWidth) return bad();   // sound but no picture: this browser can't decode the video
+        q(r, 'scrub-' + w).max = v.duration; q(r, 'scrub-' + w).value = 0; q(r, 'tools-' + w).style.display = '';
+        show(r, s, w); say(r, 'Slide to ball release in clip ' + w.toUpperCase() + ', then mark it.'); v.currentTime = 0.001;
+      };
+      v.onseeked = function () { var want = s.seek[w]; delete s.seek[w]; if (want !== undefined && Math.abs(want - v.currentTime) > 0.004 && !s.playing) seek(r, s, w, want); };
+      v.onerror = bad;
+      v.src = s.url[w]; v.load();
+    } else if (n === 'blend') look(r, s);
+  });
+  document.addEventListener('input', function (e) {
+    var r = root(e); if (!r) return; var s = st(r), n = e.target.getAttribute('data-ovl');
+    if (n === 'scrub-a' || n === 'scrub-b') { var w = n.slice(-1); if (s.on !== w) show(r, s, w); seek(r, s, w, +e.target.value); }
+    else if (n === 'fade') look(r, s);
+    else if (n === 'time' && both(s)) { stop(r, s); if (s.on !== 'ab') show(r, s, 'ab'); at(r, s, +e.target.value); }
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.gbo-ovl button[data-ovl]'); if (!b) return;
+    var r = b.closest('.gbo-ovl'), s = st(r), n = b.getAttribute('data-ovl'), m;
+    if ((m = /^mark-([ab])$/.exec(n))) mark(r, s, m[1]);
+    else if ((m = /^step-([ab])$/.exec(n))) {
+      if (s.on !== m[1]) show(r, s, m[1]);
+      var t = q(r, m[1]).currentTime + (+b.value) / fps(r); q(r, 'scrub-' + m[1]).value = t; seek(r, s, m[1], t);
+    } else if (!both(s)) return;
+    else if (n === 'play') { if (s.on !== 'ab') show(r, s, 'ab'); play(r, s); }
+    else if (n === 'step') { show(r, s, 'ab'); at(r, s, s.t + (+b.value) / fps(r)); }
+    else if (n === 'nudge') {
+      var d = b.value.split(','); s.dx += +d[0]; s.dy += +d[1]; s.k = Math.max(0.5, s.k + (+d[2])); if (b.value === '0,0,0') { s.dx = s.dy = 0; s.k = 1; }
+      if (s.on !== 'ab') show(r, s, 'ab'); look(r, s);
+    }
+  });
+})();
+"""
+
+
+def _btn(name, label, value=None, cls="btn-outline-secondary", title=None):
+    attrs = {"data-ovl": name, "type": "button"}
+    if value is not None:
+        attrs["value"] = value
+    if title:
+        attrs["title"] = title
+        attrs["aria-label"] = title
+    return ui.tags.button(label, attrs, class_=f"btn btn-sm {cls}")
+
+
+def _clip(w, name):
+    return ui.div(
+        {"data-ovl": f"clip-{w}"},
+        ui.tags.label(ui.strong(f"Clip {name}"), ui.tags.input({"data-ovl": f"file-{w}", "type": "file", "accept": "video/*"}, class_="form-control form-control-sm mt-1"), style="display:block;"),
+        ui.div(
+            {"data-ovl": f"tools-{w}", "style": "display:none;"},
+            ui.div(ui.tags.input({"data-ovl": f"scrub-{w}", "type": "range", "min": "0", "max": "1", "step": "0.001", "value": "0", "aria-label": f"Move through clip {name}"}),
+                   _btn(f"step-{w}", "− frame", "-1"), _btn(f"step-{w}", "+ frame", "1"),
+                   _btn(f"mark-{w}", "This is ball release", cls="btn-primary"), class_="gbo-ovl-row"),
+        ),
+        class_="gbo-ovl-clip",
+    )
+
+
+def overlay_ui():
+    opt = ui.tags.option
+    return ui.div(
+        ui.p("Pick two pitches filmed from the same spot, mark ball release in each, and watch them on top of each other. "
+             "Behind the mound or center field works best, with the phone on a tripod. "
+             "The clips stay on this device; nothing is uploaded.", class_="text-muted small"),
+        ui.div(
+            ui.tags.video({"data-ovl": "a", "playsinline": "", "preload": "auto"}, muted=True),
+            ui.tags.video({"data-ovl": "b", "playsinline": "", "preload": "auto"}, muted=True),
+            class_="gbo-ovl-stage",
+        ),
+        ui.div({"data-ovl": "msg", "aria-live": "polite"}, "Start by picking clip A.", class_="gbo-ovl-msg mt-2"),
+        ui.div(
+            {"data-ovl": "play-box", "style": "display:none;"},
+            ui.div(_btn("play", "Play", cls="btn-primary"), _btn("step", "− frame", "-1"), _btn("step", "+ frame", "1"),
+                   ui.tags.input({"data-ovl": "time", "type": "range", "min": "-0.5", "max": "0.8", "step": "0.001", "value": "0", "aria-label": "Time from release"}),
+                   ui.span("+0.00 s", {"data-ovl": "clock"}, class_="gbo-li-dt", style="width:64px;"), class_="gbo-ovl-row"),
+            ui.div(ui.tags.label("Speed"), ui.tags.select({"data-ovl": "speed"}, opt("1/2", value="0.5"), opt("1/4", value="0.25"), opt("1/8", value="0.125", selected=""), opt("1/16", value="0.0625"), class_="form-select form-select-sm"),
+                   ui.tags.label("Look"), ui.tags.select({"data-ovl": "blend"}, opt("See through", value="normal", selected=""), opt("Bright spots (ball trail)", value="lighten"), opt("Only what's different", value="difference"), class_="form-select form-select-sm"),
+                   ui.tags.label("Clip B strength"), ui.tags.input({"data-ovl": "fade", "type": "range", "min": "0", "max": "100", "value": "50", "aria-label": "Clip B strength"}), class_="gbo-ovl-row"),
+            ui.div(ui.tags.label("Line up clip B"), _btn("nudge", "←", "-2,0,0", title="Move clip B left"), _btn("nudge", "→", "2,0,0", title="Move clip B right"),
+                   _btn("nudge", "↑", "0,-2,0", title="Move clip B up"), _btn("nudge", "↓", "0,2,0", title="Move clip B down"),
+                   _btn("nudge", "Smaller", "0,0,-0.01"), _btn("nudge", "Bigger", "0,0,0.01"), _btn("nudge", "Reset", "0,0,0"), class_="gbo-ovl-row"),
+        ),
+        _clip("a", "A"), _clip("b", "B"),
+        ui.div(ui.tags.label("Camera frames per second"),
+               ui.tags.select({"data-ovl": "fps"}, opt("30", value="30"), opt("60", value="60", selected=""), opt("120", value="120"), opt("240 (slo-mo)", value="240"), class_="form-select form-select-sm"), class_="gbo-ovl-row"),
+        class_="gbo-ovl",
+    )

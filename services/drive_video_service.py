@@ -13,7 +13,7 @@ import urllib.request
 from sqlalchemy import text
 from sqlalchemy.orm import joinedload
 
-from models import (BullpenPitch, BullpenSession, CommandPitch, DriveVideoFile, DriveVideoSync, RapsodoPitch, Video)
+from models import (BullpenFeedback, BullpenPitch, BullpenSession, CommandPitch, DriveVideoFile, DriveVideoSync, RapsodoPitch, Video)
 from services.bullpen_video import clip_order
 
 # needs_review: the Drive check couldn't place it, and looks again if it is
@@ -87,7 +87,7 @@ def send_back(db, video_id):
     b = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first() if bullpen_id else None
     if b is not None and b.overall_notes == CREATED_NOTE and not b.video_url and not any(
             db.query(t.bullpen_id).filter(t.bullpen_id == bullpen_id).first()
-            for t in (BullpenPitch, RapsodoPitch, CommandPitch, Video)):
+            for t in (BullpenPitch, RapsodoPitch, CommandPitch, Video, BullpenFeedback)):
         db.delete(b)
     db.commit()
     return True

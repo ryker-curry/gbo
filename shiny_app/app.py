@@ -70,6 +70,7 @@ import theme  # noqa: E402
 import click_widgets  # noqa: E402
 import pitch_replay  # noqa: E402
 import run_replay  # noqa: E402
+import video_overlay  # noqa: E402
 from modules import (  # noqa: E402
     dashboard, player_schedule, player_stats, players, assessments, video_import,
     team_schedule, player_assignments, at_appointments, rapsodo_import, assessment_import,
@@ -212,6 +213,9 @@ app_ui = ui.page_fluid(
     # Dec 12 2026: running-game replay (Running Game page + Game Breakdowns) -- run_replay.py.
     ui.tags.style(run_replay.RUN_REPLAY_CSS),
     ui.tags.script(run_replay.RUN_REPLAY_JS),
+    # Dec 2026: tunnel overlay on the bullpen pages -- video_overlay.py.
+    ui.tags.style(video_overlay.OVERLAY_CSS),
+    ui.tags.script(video_overlay.OVERLAY_JS),
     ui.output_ui("shell"),
     title="Gorilla Baseball Operations",
     style="padding:0;",

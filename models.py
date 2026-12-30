@@ -25,6 +25,7 @@ from sqlalchemy import (
     Column, Integer, String, Text, Boolean, Date, DateTime,
     ForeignKey, Numeric, UniqueConstraint, JSON, Float, Time
 )
+from sqlalchemy import text as sql_text
 from sqlalchemy.orm import relationship, deferred
 
 from database import Base
@@ -664,10 +665,31 @@ class Video(Base):
     # only -- a labeled clip is not a logged pitch and never counts as one.
     pitch_number = Column(Integer, nullable=True)
     pitch_type_id = Column(Integer, ForeignKey("pitch_types.pitch_type_id", ondelete="SET NULL"), nullable=True)
+    starred = Column(Boolean, default=False, server_default=sql_text("false"), nullable=False)  # worth coming back to (migrate_bullpen_feedback)
 
     player = relationship("Player")
     assessment = relationship("Assessment", back_populates="videos")
     pitch_type = relationship("PitchType")
+
+
+class BullpenFeedback(Base):
+    """A note on one clip (video_id) or a whole bullpen (bullpen_id), from a
+    pitching coach or the pitcher himself. Both can read every note here, so
+    it's never a place for staff-only comments. Removed = active False."""
+    __tablename__ = "bullpen_feedback"
+
+    bullpen_feedback_id = Column(Integer, primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False)
+    bullpen_id = Column(Integer, ForeignKey("bullpen_sessions.bullpen_id", ondelete="CASCADE"), nullable=True)
+    video_id = Column(Integer, ForeignKey("videos.video_id", ondelete="CASCADE"), nullable=True)
+    author_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    note_text = Column(Text, nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    author = relationship("User")
+    bullpen = relationship("BullpenSession")
+    video = relationship("Video")
 
 
 class DriveVideoFile(Base):

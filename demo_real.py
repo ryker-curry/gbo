@@ -45,6 +45,7 @@ SHUFFLE_SEED = 20261107
 SKIP_TABLES = {
     "whoop_connect_links", "app_errors", "weekly_report_sends", "team_report_sends",
     "game_video_clips", "bullpen_pitch_videos",
+    "bullpen_feedback",                        # coach notes: free text about real players
     "drive_video_files", "drive_video_sync",   # Drive file names and ids: real names, openable by link
 }
 URL_COLUMNS_SUFFIX = ("url",)
