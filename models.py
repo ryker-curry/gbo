@@ -672,6 +672,31 @@ class Video(Base):
     pitch_type = relationship("PitchType")
 
 
+class PitchBodyCompare(Base):
+    """A pitcher's body on one pitch next to his main fastball, from the AWRE
+    side camera (gbo-tracker project; loaded by scripts/import_body_compare).
+    payload: {"lefty", "stats": {measure: {diff, q, status, n, games, agree}},
+    "fb" / "alt": 37 frames x 17 joints x (x, y), tenths of an inch from the
+    planted front foot, release = frame 30}. Staff only."""
+    __tablename__ = "pitch_body_compare"
+    __table_args__ = (UniqueConstraint("player_id", "pitch_type_id", name="uq_pitch_body_compare"),)
+
+    pitch_body_compare_id = Column(Integer, primary_key=True)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=False)
+    pitch_type_id = Column(Integer, ForeignKey("pitch_types.pitch_type_id"), nullable=False)
+    fastball_type_id = Column(Integer, ForeignKey("pitch_types.pitch_type_id"), nullable=False)
+    n_fastball = Column(Integer, nullable=False)
+    n_pitch = Column(Integer, nullable=False)
+    games = Column(Integer, nullable=False)
+    first_date = Column(Date, nullable=False)
+    last_date = Column(Date, nullable=False)
+    payload = Column(JSON, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    pitch_type = relationship("PitchType", foreign_keys=[pitch_type_id])
+    fastball_type = relationship("PitchType", foreign_keys=[fastball_type_id])
+
+
 class BullpenFeedback(Base):
     """A note on one clip (video_id) or a whole bullpen (bullpen_id), from a
     pitching coach or the pitcher himself. Both can read every note here, so

@@ -139,6 +139,7 @@ from visualizations.best_zone_chart import best_zone_figure
 
 from analytics import xwoba
 import expected_stats_display
+import scout_mode
 import ui_helpers
 import pitch_replay
 import scoring_chances_display
@@ -671,6 +672,7 @@ def pitcher_profile_ui():
         ui.output_ui("pp_arsenal_section"),
         ui.output_ui("pp_arsenal_extras"),
         ui.output_ui("pp_release_view"),
+        ui.output_ui("pp_body_compare"),
         ui.output_ui("pp_arsenal_plan_section"),
         ui.output_ui("pp_trends_section"),
         ui.output_ui("pp_count_leverage_section"),
@@ -1463,6 +1465,24 @@ def pitcher_profile_server(input, output, session, app_state):
                      "game pitches with Rapsodo release data in this date range.", class_="text-muted small"),
                 title="Pitchers like you"))
         return ui.div(*children)
+
+    @render.ui
+    def pp_body_compare():
+        """Fastball vs. another pitch, his body from the side (Dec 2026,
+        Ryker). Staff only: it can show how a pitcher tips. Not tied to the
+        page's date filters -- it covers the games that were tracked."""
+        if not app_state.is_authenticated() or app_state.role_name() not in STAFF_ROLES:
+            return None
+        req("pp_tab" in input)
+        if not _shows("release"):
+            return None
+        import body_compare_display as bcd
+        db = get_session()
+        try:
+            pid = _current_player_id(db)
+            return None if pid is None or scout_mode._is_scout_session(db) else bcd.card(db, pid)
+        finally:
+            db.close()
 
     @reactive.effect
     @reactive.event(input.pp_comp_open)

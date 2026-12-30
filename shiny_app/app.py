@@ -71,6 +71,7 @@ import click_widgets  # noqa: E402
 import pitch_replay  # noqa: E402
 import run_replay  # noqa: E402
 import video_overlay  # noqa: E402
+import body_compare_display  # noqa: E402
 from modules import (  # noqa: E402
     dashboard, player_schedule, player_stats, players, assessments, video_import,
     team_schedule, player_assignments, at_appointments, rapsodo_import, assessment_import,
@@ -216,6 +217,9 @@ app_ui = ui.page_fluid(
     # Dec 2026: tunnel overlay on the bullpen pages -- video_overlay.py.
     ui.tags.style(video_overlay.OVERLAY_CSS),
     ui.tags.script(video_overlay.OVERLAY_JS),
+    # Dec 2026: fastball vs. another pitch, side-view figures (Pitcher Deep Dive Arsenal tab) -- body_compare_display.py.
+    ui.tags.style(body_compare_display.BODY_COMPARE_CSS),
+    ui.tags.script(body_compare_display.BODY_COMPARE_JS),
     ui.output_ui("shell"),
     title="Gorilla Baseball Operations",
     style="padding:0;",
