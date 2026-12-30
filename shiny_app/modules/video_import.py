@@ -50,6 +50,7 @@ from models import Player, StaffPlayerAssignment, Video
 
 import ui_helpers
 from services import drive_video_service
+from services.bullpen_video import session_for_video
 from video_helpers import drive_file_id, render_video_clip
 
 CENTRAL = ZoneInfo("America/Chicago")
@@ -315,6 +316,17 @@ def video_import_server(input, output, session, app_state):
         if not app_state.can_edit_assessments() and app_state.role_name() != "Video Coordinator":
             return None
 
+        db = get_session()
+        try:
+            p = db.query(Player).filter(Player.player_id == int(input.player_select())).first()
+            is_pitcher = bool(p and p.is_pitcher)
+        finally:
+            db.close()
+
+        def _bullpen_box(box_id):
+            # Pitchers only. Untick for a game or other clip, so it doesn't make a bullpen session.
+            return ui.input_checkbox(box_id, "Bullpen video (adds it to that day's session, or creates one)", value=True) if is_pitcher else None
+
         return ui.div(
             ui.hr(),
             ui.h5("Add a clip", class_="gbo-section-title"),
@@ -326,6 +338,7 @@ def video_import_server(input, output, session, app_state):
             ui.input_text("video_link", "Google Drive link", placeholder="https://drive.google.com/file/d/.../view?usp=sharing"),
             ui.input_date("video_date", "Date", value=date.today()),
             ui.input_text("video_desc", "Description (optional)", placeholder="e.g. bullpen, BP, live at-bat, side view"),
+            _bullpen_box("video_is_bullpen"),
             ui.input_action_button("add_link_btn", "Add clip", class_="btn-primary mt-2"),
             ui.hr(),
             ui.accordion(
@@ -339,11 +352,19 @@ def video_import_server(input, output, session, app_state):
                     ui.input_text_area("bulk_links", "Google Drive links (one per line)", rows=6, placeholder="https://drive.google.com/file/d/.../view?usp=sharing\nhttps://drive.google.com/file/d/.../view?usp=sharing"),
                     ui.input_date("bulk_date", "Date these were recorded", value=date.today()),
                     ui.input_text("bulk_desc", "Shared description for bulk-add (optional)", placeholder="e.g. BP round 1"),
+                    _bullpen_box("bulk_is_bullpen"),
                     ui.input_action_button("bulk_add_btn", "Add all", class_="btn-primary mt-2"),
                 ),
                 open=False, id=None,
             ),
         )
+
+    def _bullpen_for(db, box_id, player_id, day):
+        """(bullpen_id, created) for a new clip, or (None, False) if it isn't bullpen video."""
+        p = db.query(Player).filter(Player.player_id == player_id).first()
+        if not (p and p.is_pitcher and day and box_id in input and input[box_id]()):
+            return None, False
+        return session_for_video(db, player_id, day, app_state.user_id())
 
     @reactive.effect
     @reactive.event(input.add_link_btn)
@@ -361,13 +382,14 @@ def video_import_server(input, output, session, app_state):
             )
         db = get_session()
         try:
+            bullpen_id, created = _bullpen_for(db, "video_is_bullpen", selected_player_id, input.video_date())
             db.add(Video(
-                player_id=selected_player_id, assessment_id=None, video_url=link,
+                player_id=selected_player_id, assessment_id=None, video_url=link, bullpen_id=bullpen_id,
                 description=(input.video_desc() or "").strip() or None,
                 recorded_date=input.video_date(),
             ))
             db.commit()
-            ui.notification_show("Clip added.", type="message", duration=6)
+            ui.notification_show("Clip added." + (" Created a bullpen session for that day." if created else ""), type="message", duration=6)
             _bump_refresh()
         finally:
             db.close()
@@ -388,11 +410,12 @@ def video_import_server(input, output, session, app_state):
 
         db = get_session()
         try:
+            bullpen_id, created = _bullpen_for(db, "bulk_is_bullpen", selected_player_id, bulk_date)
             for i, link in enumerate(links, start=1):
                 description = f"{bulk_desc} — Clip {i}" if bulk_desc else f"Clip {i}"
-                db.add(Video(player_id=selected_player_id, assessment_id=None, video_url=link, description=description, recorded_date=bulk_date))
+                db.add(Video(player_id=selected_player_id, assessment_id=None, video_url=link, description=description, recorded_date=bulk_date, bullpen_id=bullpen_id))
             db.commit()
-            msg = f"Added {len(links)} clip(s)."
+            msg = f"Added {len(links)} clip(s)." + (" Created a bullpen session for that day." if created else "")
             if unrecognized:
                 msg += (
                     f" {unrecognized} didn't look like standard Drive file links -- they'll still be saved, but may "

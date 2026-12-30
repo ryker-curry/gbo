@@ -50,6 +50,11 @@ Pitch Tracking" stays Rapsodo-only for now -- a combined view across a
 pitcher's command sessions is a deliberate not-yet, revisit once
 there's more fall-ball command data to look at (intrasquads start the
 week of Sep 7 2026).
+
+Dec 2026 addition: "Bullpen video" lists every video a pitcher has by date,
+whether or not a session exists, and pitchers with only video are in the
+picker. Sessions with video but no pitch data can be opened too; they show
+just that day's video.
 """
 
 from shiny import module, ui, render, reactive, req
@@ -58,9 +63,12 @@ from sqlalchemy.orm import joinedload
 from database import get_session
 from models import Player, StaffPlayerAssignment, User, BullpenSession, RapsodoPitch, CommandPitch
 
+import scout_mode
 import ui_helpers
 import bullpen_dashboard_display
 import command_dashboard_display
+from services.bullpen_video import player_ids_with_video, session_ids_with_video, video_by_date
+from video_helpers import render_clip_list, render_video_by_date
 
 ALLOWED_STAFF_ROLES = ("Administrator", "Head Coach", "Coach", "Sports Scientist", "Data Analyst")
 
@@ -140,6 +148,7 @@ def bullpen_dashboard_ui():
         ui.output_ui("dash_overall_controls_slot"),
         ui.output_ui("dash_session_controls_slot"),
         ui.output_ui("dash_command_controls_slot"),
+        ui.output_ui("bullpen_video"),
         ui_helpers.page_footer(),
     )
 
@@ -166,6 +175,16 @@ def bullpen_dashboard_server(input, output, session, app_state):
     @reactive.event(input.change_session_btn)
     def _change_session():
         _target_bullpen_id.set(None)
+
+    def _with_target(result):
+        """Checks the open session is one this user may see."""
+        raw_target = _target_bullpen_id()
+        if raw_target is not None:
+            if raw_target in result["sessions_by_id"]:
+                result["target_bullpen_id"] = raw_target
+            else:
+                result["invalid_target"] = True
+        return result
 
     @reactive.calc
     def _resolved():
@@ -195,23 +214,31 @@ def bullpen_dashboard_server(input, output, session, app_state):
                 "sessions_by_id": {},
                 "rapsodo_bullpen_ids": set(),
                 "command_bullpen_ids": set(),
+                "video_players": {},
                 "target_bullpen_id": None,
                 "invalid_target": False,
             }
             if not allowed_player_ids:
                 return result
             sessions_by_id, rapsodo_ids, command_ids = _sessions_with_tracked_data(db, allowed_player_ids)
-            result["sessions_by_id"] = sessions_by_id
             result["rapsodo_bullpen_ids"] = rapsodo_ids
             result["command_bullpen_ids"] = command_ids
-
-            raw_target = _target_bullpen_id()
-            if raw_target is not None:
-                if raw_target in result["sessions_by_id"]:
-                    result["target_bullpen_id"] = raw_target
-                else:
-                    result["invalid_target"] = True
-            return result
+            if scout_mode._is_scout_session(db):   # Guest login: video links are hidden, so list no video either
+                result["sessions_by_id"] = sessions_by_id
+                return _with_target(result)
+            video_session_ids = session_ids_with_video(db, allowed_player_ids)
+            video_only = video_session_ids - set(sessions_by_id)
+            if video_only:
+                for b in (db.query(BullpenSession)
+                          .options(joinedload(BullpenSession.bullpen_type), joinedload(BullpenSession.player))
+                          .filter(BullpenSession.bullpen_id.in_(video_only))):
+                    sessions_by_id[b.bullpen_id] = b
+                sessions_by_id = dict(sorted(sessions_by_id.items(), key=lambda kv: kv[1].session_date, reverse=True))
+            video_player_ids = player_ids_with_video(db, allowed_player_ids, video_session_ids)
+            if video_player_ids:
+                result["video_players"] = {p.player_id: p for p in db.query(Player).filter(Player.player_id.in_(video_player_ids))}
+            result["sessions_by_id"] = sessions_by_id
+            return _with_target(result)
         finally:
             db.close()
 
@@ -228,8 +255,8 @@ def bullpen_dashboard_server(input, output, session, app_state):
                 if app_state.role_name() == "Player" else ui.p("You don't have access to this page.", class_="text-danger")
         if not resolved["allowed_player_ids"]:
             return ui_helpers.empty_state("No pitchers to show yet." if app_state.sees_full_roster() else "No pitchers are currently assigned to you.")
-        if not resolved["sessions_by_id"]:
-            return ui_helpers.empty_state("No bullpen sessions with tracked data yet. Import Rapsodo data, or log a session on the Command Tracker page, first.")
+        if not resolved["sessions_by_id"] and not resolved["video_players"]:
+            return ui_helpers.empty_state("No bullpen sessions with tracked data or video yet. Import Rapsodo data, or log a session on the Command Tracker page, first.")
         return None
 
     @render.ui
@@ -240,7 +267,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
             return None
 
         resolved = _resolved()
-        if not resolved["allowed_player_ids"] or not resolved["sessions_by_id"]:
+        if not resolved["allowed_player_ids"] or not (resolved["sessions_by_id"] or resolved["video_players"]):
             return None
         if resolved["target_bullpen_id"] is not None:
             return None  # a target is already open -- no picker needed
@@ -249,7 +276,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
         if resolved["invalid_target"]:
             warning = ui.p("That session either doesn't exist, has no tracked data yet, or you don't have access to it.", class_="text-warning")
 
-        pitchers_by_id = {}
+        pitchers_by_id = dict(resolved["video_players"])
         for b in resolved["sessions_by_id"].values():
             if b.player and b.player_id not in pitchers_by_id:
                 pitchers_by_id[b.player_id] = b.player
@@ -283,7 +310,8 @@ def bullpen_dashboard_server(input, output, session, app_state):
         def _label(bid):
             b = pitcher_sessions_by_id[bid]
             type_label = b.bullpen_type.type_name if b.bullpen_type else "—"
-            return f"{b.session_date.strftime('%Y-%m-%d (%a)')} — {type_label}"
+            video_only = bid not in resolved["rapsodo_bullpen_ids"] and bid not in resolved["command_bullpen_ids"]
+            return f"{b.session_date.strftime('%Y-%m-%d (%a)')} — {type_label}" + (" (video only)" if video_only else "")
 
         choices = {str(bid): _label(bid) for bid in pitcher_sessions_by_id}
         return ui.div(
@@ -297,7 +325,13 @@ def bullpen_dashboard_server(input, output, session, app_state):
         resolved = _resolved()
         if resolved["target_bullpen_id"] is None:
             return None
+        b = resolved["sessions_by_id"][resolved["target_bullpen_id"]]
+        title = None
+        if b.bullpen_id not in resolved["rapsodo_bullpen_ids"] and b.bullpen_id not in resolved["command_bullpen_ids"]:
+            name = f"{b.player.first_name} {b.player.last_name}" if b.player else "—"
+            title = ui.h5(f"{name} — {b.session_date.strftime('%Y-%m-%d (%a)')} — {b.bullpen_type.type_name if b.bullpen_type else '—'}")
         return ui.div(
+            title,
             ui.input_action_button("change_session_btn", "Choose a different session", class_="btn-outline-secondary btn-sm mb-2"),
         )
 
@@ -417,3 +451,40 @@ def bullpen_dashboard_server(input, output, session, app_state):
         if resolved["target_bullpen_id"] is None:
             return None
         return _command_fragment
+
+    @render.ui
+    def bullpen_video():
+        """Every video for the chosen pitcher by date -- or, with a session
+        open, that day's video that the Rapsodo section above isn't already
+        showing."""
+        if not app_state.is_authenticated():
+            return None
+        if app_state.role_name() != "Player" and app_state.role_name() not in ALLOWED_STAFF_ROLES:
+            return None
+        resolved = _resolved()
+        if not resolved["allowed_player_ids"]:
+            return None
+        bullpen_id = resolved["target_bullpen_id"]
+        if bullpen_id is not None:
+            player_id = resolved["sessions_by_id"][bullpen_id].player_id
+        else:
+            req("pitcher_select" in input)
+            player_id = int(input.pitcher_select())
+        if player_id not in resolved["allowed_player_ids"]:
+            return None
+        db = get_session()
+        try:
+            groups = video_by_date(db, player_id)
+        finally:
+            db.close()
+        if bullpen_id is None:
+            body = render_video_by_date(groups) if groups else ui_helpers.empty_state("No bullpen video for this pitcher yet.")
+        else:
+            day = resolved["sessions_by_id"][bullpen_id].session_date
+            shown_above = bullpen_id in resolved["rapsodo_bullpen_ids"]
+            clips = [c for c in dict(groups).get(day, [])
+                     if not (shown_above and c["bullpen_id"] == bullpen_id and c["kind"] != "pitch")]
+            if not clips:
+                return None
+            body = render_clip_list(clips)
+        return ui.div(ui.h5("Bullpen video", class_="gbo-section-title mt-4"), body)

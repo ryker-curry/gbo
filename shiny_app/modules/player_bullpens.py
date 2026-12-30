@@ -38,8 +38,9 @@ from sqlalchemy.orm import joinedload
 
 from database import get_session
 from models import Player, User, BullpenSession, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
+from services.bullpen_video import video_by_date
 from services.drive_video_service import session_clips
-from video_helpers import render_session_clips, render_video_clip
+from video_helpers import render_session_clips, render_video_by_date, render_video_clip
 
 import ui_helpers
 import chart_helpers
@@ -320,8 +321,14 @@ def player_bullpens_server(input, output, session, app_state):
                 .order_by(BullpenSession.session_date.desc())
                 .all()
             )
+            # Video from days with no session (Dec 2026) -- same-day clips
+            # already show under their session below.
+            session_days = {b.session_date for b in sessions}
+            loose = [(d, clips) for d, clips in video_by_date(db, my_player.player_id) if d not in session_days]
+            loose_video = ui.div(ui.h5("Video without a session", class_="gbo-section-title mt-4"),
+                                 render_video_by_date(loose)) if loose else None
             if not sessions:
-                return ui_helpers.empty_state("No bullpen sessions recorded yet.")
+                return loose_video or ui_helpers.empty_state("No bullpen sessions recorded yet.")
 
             # Precompute every session's summary once -- previously
             # _summarize(b) ran once for a session as "current" AND again
@@ -370,7 +377,10 @@ def player_bullpens_server(input, output, session, app_state):
                 # Import clip, e.g. a bullpen thrown but not yet
                 # Rapsodo-imported). Video shouldn't depend on pitch
                 # data existing at all.
-                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []))
+                if b.video_url:
+                    panel_children.append(ui.p(ui.strong("Session video"), class_="mb-1"))
+                    panel_children.append(render_video_clip(b.video_url, height="320"))
+                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []), b.video_url)
                 if attached is not None:
                     panel_children.append(attached)
                 session_videos = videos_by_date.get(b.session_date, [])
@@ -502,6 +512,8 @@ def player_bullpens_server(input, output, session, app_state):
                 panels.append(ui.accordion_panel(f"{date_label} — {bp_type_name} ({len(b.pitches)} pitches)", ui.div(*panel_children)))
 
             sections.append(ui.accordion(*panels, open=False, id=None))
+            if loose_video is not None:
+                sections.append(loose_video)
 
             return ui.div(*sections)
         finally:

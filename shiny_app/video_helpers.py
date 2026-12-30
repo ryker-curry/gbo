@@ -110,6 +110,25 @@ def render_video_clip(url: str, height: str = "480"):
     )
 
 
+def render_clip_list(clips, height: str = "320"):
+    """One collapsed panel per clip. clips: {"label", "url"} dicts from
+    services.bullpen_video."""
+    return ui.accordion(
+        *[ui.accordion_panel(c["label"], render_video_clip(c["url"], height=height), value=f"clip_{i}") for i, c in enumerate(clips)],
+        open=False, id=None,
+    )
+
+
+def render_video_by_date(groups, height: str = "320"):
+    """A pitcher's video grouped by date (services.bullpen_video.video_by_date)."""
+    panels = []
+    for day, clips in groups:
+        n = len(clips)
+        title = (day.strftime("%Y-%m-%d (%a)") if day else "No date") + f" — {n} video{'s' if n != 1 else ''}"
+        panels.append(ui.accordion_panel(title, render_clip_list(clips, height), value=f"day_{day}"))
+    return ui.accordion(*panels, open=False, id=None)
+
+
 def render_session_clips(clips, session_video_url=None, height: str = "320"):
     """The clips attached to one bullpen session (Google Drive import), one
     collapsed panel each. Leaves out a clip that is already the session's own
