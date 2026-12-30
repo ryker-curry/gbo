@@ -38,6 +38,21 @@ Deno.test("unclear dates go to a person", () => {
   eq(m("Curry 9/2/2027.MOV", ["Curry 8-1"]), [1, null, false]);
   eq(m("Curry 9-1.MOV", ["Curry 9/2/2026 Bullpen"]), [1, null, false]);
 });
+Deno.test("team Drive folders", () => {
+  const T = [["Cross", "Dowd"], ["Destyn", "Dowd"], ["Kolt", "Ungeheuer"], ["Ryker", "Curry"], ["Hunter", "Jones"], ["Mitchell", "Johnson"]]
+    .map(([f, l], i) => ({ player_id: i + 1, first_name: f, last_name: l, eligible: true }));
+  const r = (f: string[], n = "IMG_6705.MOV", up = "2026-12-29") => { const x = matchVideo(n, f, up, T); return [x.player_id, x.date, x.reason === null]; };
+  eq(r(["Curry", "Bullpen_12/26/2026"]), [4, "2026-12-26", true]);
+  eq(r(["Curry", "SB_12/29/26"]), [4, "2026-12-29", true]);
+  eq(r(["Curry", "SB_12/29/26"], "IMG_1.MOV", "2027-04-01"), [4, "2026-12-29", true]);
+  eq(r(["Dowd, C", "Bullpen 12/1/2026"]), [1, "2026-12-01", true]);
+  eq(r(["Dowd, D", "Bullpen 12/1/2026"]), [2, "2026-12-01", true]);
+  eq(r(["Dowd, X", "Bullpen 12/1/2026"]), [null, "2026-12-01", false]);
+  eq(r(["Dowd, C"], "Dowd 12-1.MOV"), [1, "2026-12-01", true]);
+  eq(r(["Ungeheur", "Bullpen 12/1/2026"]), [3, "2026-12-01", true]);
+  eq(r(["Curry"]), [4, null, false]);
+  eq(r(["Curry", "Intersquad 12/1/2026"])[2], false);
+});
 Deno.test("not our pitcher", () => {
   eq(m("Curry 9-1.MOV", ["John Curry"]), [null, "2026-09-01", false]);
   eq(m("Hitter 9-1.MOV", ["Al Hitter"]), [null, "2026-09-01", false]);

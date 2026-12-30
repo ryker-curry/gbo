@@ -8,7 +8,8 @@ Adds (nothing existing changes):
   - videos.bullpen_id     -- the bullpen session a clip belongs to
   - videos.drive_file_id  -- the Drive file it came from (one clip per file)
   - drive_video_files     -- every Drive video GBO has dealt with: imported,
-                             needs_review, held (sent back by staff), or ignored. A clip deleted in GBO
+                             needs_review, held (sent back by staff), ignored, or
+                             duplicate (same video as one already in GBO). A clip deleted in GBO
                              stays listed here, so it isn't imported again.
   - drive_video_sync      -- one row: when Drive was last checked and how it went
   - Row Level Security on both new tables, no policies (app + functions only)
@@ -52,6 +53,13 @@ TABLES_SQL = [
     )
     """,
     "INSERT INTO drive_video_sync (sync_id) VALUES (1) ON CONFLICT DO NOTHING",
+    # Dec 29 2026: Ryker's folder names -- TF = touch and feel, SB = short box.
+    """
+    INSERT INTO bullpen_types (type_name, display_order)
+    SELECT t.name, (SELECT max(display_order) FROM bullpen_types) + t.n
+    FROM (VALUES ('Touch & Feel', 1), ('Short Box', 2)) AS t(name, n)
+    WHERE NOT EXISTS (SELECT 1 FROM bullpen_types b WHERE b.type_name = t.name)
+    """,
     "ALTER TABLE drive_video_files ENABLE ROW LEVEL SECURITY",
     "ALTER TABLE drive_video_sync ENABLE ROW LEVEL SECURITY",
 ]
@@ -94,7 +102,11 @@ FUNCTIONS_SQL = [
             RETURN jsonb_build_object('status', 'already_done');
         END IF;
 
-        SELECT bullpen_type_id INTO v_type FROM bullpen_types WHERE type_name = p_type_name;
+        -- Folder or file marked TF (touch and feel) or SB (short box).
+        SELECT bullpen_type_id INTO v_type FROM bullpen_types WHERE type_name = CASE
+            WHEN lower(concat_ws(' / ', p_folder_path, p_file_name)) ~ '(^|[^a-z])(tf|touch (and|&) feel)([^a-z]|$)' THEN 'Touch & Feel'
+            WHEN lower(concat_ws(' / ', p_folder_path, p_file_name)) ~ '(^|[^a-z])(sb|short ?box)([^a-z]|$)' THEN 'Short Box'
+            ELSE p_type_name END;
         IF v_type IS NULL THEN
             SELECT bullpen_type_id INTO v_type FROM bullpen_types ORDER BY (type_name = 'Standard Bullpen') DESC, bullpen_type_id LIMIT 1;
         END IF;
@@ -146,6 +158,17 @@ FUNCTIONS_SQL = [
         WHERE drive_video_files.status = 'needs_review'
     $fn$
     """,
+    # A second copy of a video GBO already has: remembered, not imported.
+    """
+    CREATE OR REPLACE FUNCTION public.drive_video_duplicate(
+        p_file_id TEXT, p_file_name TEXT, p_folder_path TEXT) RETURNS VOID
+    LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+        INSERT INTO drive_video_files (drive_file_id, file_name, folder_path, status, reason)
+        VALUES (p_file_id, p_file_name, p_folder_path, 'duplicate', 'Same video as one already in GBO.')
+        ON CONFLICT (drive_file_id) DO UPDATE SET status = 'duplicate', reason = EXCLUDED.reason, updated_at = (now() AT TIME ZONE 'utc')
+        WHERE drive_video_files.status = 'needs_review'
+    $fn$
+    """,
     # p_seen: every video id in the folder, or NULL if Drive couldn't be read.
     """
     CREATE OR REPLACE FUNCTION public.drive_sync_finish(
@@ -168,6 +191,7 @@ FUNCTION_SIGNATURES = [
     "drive_sync_state()",
     "import_drive_video(TEXT, TEXT, TEXT, INTEGER, DATE, TEXT, TEXT, INTEGER)",
     "drive_video_needs_review(TEXT, TEXT, TEXT, INTEGER, DATE, TEXT)",
+    "drive_video_duplicate(TEXT, TEXT, TEXT)",
     "drive_sync_finish(BOOLEAN, TEXT, INTEGER, TEXT[])",
 ]
 for _sig in FUNCTION_SIGNATURES:

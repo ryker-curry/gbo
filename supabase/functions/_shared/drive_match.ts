@@ -26,6 +26,30 @@ const NOT_A_NAME = new Set(["bullpen", "pen", "video", "vid", "clip", "img", "mo
   "open", "view", "angle", "live", "ab", "bp", "pitcher", "pitching", "pitch", "rhp", "lhp", "slow", "slowmo", "mo",
   "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"]);
 
+/** True if a and b differ by one letter (added, dropped or changed). */
+function oneOff(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1);
+}
+
+/** A folder named only for a pitcher: "Dowd, C", or a long last name with one
+ * letter off ("Ungeheur" for Ungeheuer). null if it isn't one. */
+function pitcherFolder(folder: string, players: PlayerRow[]): PlayerRow[] | null {
+  const comma = folder.match(/^\s*([^,\d]+),\s*([A-Za-z]+)\.?\s*$/);
+  if (comma) {
+    const last = words(comma[1]), first = words(comma[2]).trim();
+    const hit = players.filter((p) => words(p.last_name) === last && words(p.first_name).trim().startsWith(first));
+    return hit.length ? hit : null;
+  }
+  const w = words(folder).trim();
+  if (w.length < 7 || w.includes(" ") || /\d/.test(folder) || players.some((p) => words(p.last_name).trim() === w)) return null;
+  const near = players.filter((p) => oneOff(words(p.last_name).trim(), w));
+  return near.length === 1 ? near : null;
+}
+
 /** Everyone this text could mean. Full-name matches win. "other" is true when
  * a last name follows a first name that isn't that player's ("John Smith"
  * when the roster only has Sam Smith). */
@@ -59,7 +83,7 @@ function addDays(day: string, n: number): string {
 
 /** The one date in a name. none: nothing that looks like a date. bad: a date
  * that can't be right, or more than one possible date -- a person decides. */
-export function dateIn(text: string, uploaded: string): { date: string | null; bad: boolean } {
+export function dateIn(text: string, uploaded: string, folder = false): { date: string | null; bad: boolean } {
   const s = stem(text);
   const limit = addDays(uploaded, 1);
   const recent = addDays(uploaded, -60);
@@ -86,6 +110,7 @@ export function dateIn(text: string, uploaded: string): { date: string | null; b
     if (x[4]?.length === 4) { add(iso(+x[4], m, d)); continue; }
     if (x[4]) {
       const y = 2000 + +x[4];
+      if (folder) { add(iso(y, m, d)); continue; }   // folders have no clip numbers: "12/29/26" is a year
       const dated = iso(y, m, d);
       if (y === upYear || (y === upYear - 1 && dated && dated >= recent)) { add(dated); continue; }
       // "9-2-25": clip 25, or 2025? Can't tell. "9-2-10" can only be clip 10.
@@ -105,7 +130,7 @@ export function matchVideo(name: string, folders: string[], uploaded: string, pl
   const out: Match = { player_id: null, date: null, type, reason: null };
 
   // Date: the file's own name first, then the closest folder with one. They have to agree.
-  const reads = [name, ...[...folders].reverse()].map((t) => dateIn(t, uploaded));
+  const reads = [dateIn(name, uploaded), ...[...folders].reverse().map((t) => dateIn(t, uploaded, true))];
   const dates = new Set(reads.filter((r) => r.date).map((r) => r.date));
   const badDate = reads.some((r) => r.bad) || dates.size > 1;
   if (!badDate) out.date = [...dates][0] ?? null;
@@ -113,8 +138,9 @@ export function matchVideo(name: string, folders: string[], uploaded: string, pl
   // Pitcher: every name that identifies someone has to agree.
   let left: PlayerRow[] | null = null;
   let clash = false, other = false;
-  for (const t of all) {
-    const r = playersIn(t, players);
+  for (const [i, t] of all.entries()) {
+    const own = i < folders.length ? pitcherFolder(t, players) : null;
+    const r = own ? { hits: own, other: false } : playersIn(t, players);
     if (r.other) other = true;
     if (!r.hits.length) continue;
     if (!left) { left = r.hits; continue; }
@@ -125,7 +151,7 @@ export function matchVideo(name: string, folders: string[], uploaded: string, pl
   const one = !clash && !other && left?.length === 1 ? left[0] : null;
   if (one?.eligible) out.player_id = one.player_id;
 
-  if (/\b(game|games|intrasquad|scrimmage)\b/.test(joined)) out.reason = "The name says this is from a game, not a bullpen.";
+  if (/\b(game|games|intrasquad|intersquad|scrimmage)\b/.test(joined)) out.reason = "The name says this is from a game, not a bullpen.";
   else if (clash) out.reason = "The folder and the file name point to different players.";
   else if (other) out.reason = "The first name doesn't match a player in GBO with that last name.";
   else if (!left) out.reason = "No player's name in the file or folder name.";

@@ -479,6 +479,8 @@ def seed_bullpen_types(session):
         BullpenType(type_name="Live AB", display_order=6),
         BullpenType(type_name="Assessment", display_order=7),
         BullpenType(type_name="Other", display_order=8),
+        BullpenType(type_name="Touch & Feel", display_order=9),
+        BullpenType(type_name="Short Box", display_order=10),
     ]
     session.add_all(types)
     session.commit()
