@@ -317,6 +317,12 @@ def save(db, recs):
     added = updated = 0
     for rec in recs:
         v = existing.get(rec["source_uid"])
+        if rec.get("transfer_s") is not None:
+            rec["exch_source"] = "hand"
+        elif v is not None and v.exch_source == "model":
+            rec.pop("transfer_s", None)      # no hand exchange in this export: keep the model's
+        else:
+            rec["exch_source"] = None
         if v is None:
             v = CatcherThrowTiming(**rec)
             v.review_status = "flagged" if rec.get("flag") else "auto"
@@ -331,6 +337,37 @@ def save(db, recs):
             updated += 1
     db.commit()
     return added, updated
+
+
+EXCHANGE_OK = (0.45, 1.20)      # s
+_EXCHANGE_BLOCKED = ("no 1_1 clip", "throw to ", "throw not found on 1_1", "pitch not found on 1_1", "transfer ")
+
+
+def fill_exchange(db, rows, dry_run=False):
+    """The model's exchange time (gbo-tracker output/pop_time/pop_time.csv), only on throws to 2nd already in GBO with no
+    hand exchange (Dec 31 2026, tracker #81). A hand time always wins. The file writes a value even when the model wasn't
+    sure, so its flags are checked here. The model's pop time isn't approved, so pop_time is left alone."""
+    rep = Counter()
+    for r in rows:
+        log, base, val = _int((r.get("log_id") or "").split(".")[0]), (r.get("base") or "").strip()[:1], _num(r.get("transfer"))
+        flags = [f.strip() for f in (r.get("flags") or "").split(" | ") if f.strip()]
+        if log is None or base != "2" or val is None or not EXCHANGE_OK[0] <= val <= EXCHANGE_OK[1] or any(f.startswith(_EXCHANGE_BLOCKED) for f in flags):
+            rep["not usable"] += 1
+            continue
+        hits = (db.query(CatcherThrowTiming).filter(CatcherThrowTiming.awre_log_id == log, CatcherThrowTiming.base == 2, CatcherThrowTiming.thrower != "pitcher",
+                                                    CatcherThrowTiming.active.is_(True)).all())
+        if len(hits) != 1:
+            rep["no matching throw in GBO" if not hits else "two throws on that pitch"] += 1
+        elif hits[0].transfer_s is not None and hits[0].exch_source != "model":
+            rep["already timed by hand"] += 1
+        else:
+            hits[0].transfer_s, hits[0].exch_source, hits[0].updated_at = val, "model", datetime.utcnow()
+            rep["filled in"] += 1
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return rep
 
 
 def import_file(db, path, game_date, opponent=None, dry_run=False):

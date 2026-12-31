@@ -36,6 +36,8 @@ def running_game_ui():
         ui_helpers.page_header("Running Game", "Times to the plate, holds and tempo from game video"),
         ui.output_ui("rg_filters"),
         ui.output_ui("rg_body"),
+        # Dec 31 2026, Ryker: base stealing run value from box scores, vs all of D2.
+        ui.output_ui("rg_steals"),
         # Dec 20 2026, Ryker: Extra Bases Taken from box-score play-by-play, vs all of D2.
         ui.output_ui("rg_xbt"),
         # Dec 12 2026, Ryker: Running Game Replay -- real, fully timed steals,
@@ -132,6 +134,27 @@ def running_game_server(input, output, session, app_state):
         if season != "__all__":
             plays = [p for p in plays if _season_of(p) == season]
         return run_replay.replay_ui(plays, empty="No plays for these filters.")
+
+    @render.ui
+    def rg_steals():
+        """Dec 31 2026: steal run value -- the newest season loaded, not the page's date range."""
+        if not _allowed():
+            return None
+        from analytics import steal_rv
+        import steal_rv_display
+        db = get_session()
+        try:
+            ss = steal_rv.seasons(db)
+            s = ss[0] if ss else None
+            return steal_rv_display.running_game_section(s, steal_rv.team(db, s, steal_rv.PSU) if s else None,
+                                                         steal_rv.runners(db, s) if s else [], *(steal_rv.ranked(db, s) if s else (0, 0)))
+        except Exception:  # noqa: BLE001 -- table not created yet: the rest of the page still shows
+            import sys as _sys, error_log as _el
+            db.rollback()
+            _el.record(*_sys.exc_info(), output_name="rg_steals")
+            return None
+        finally:
+            db.close()
 
     # ---- Extra Bases Taken (Dec 20 2026, Ryker). Box-score plays (analytics/xbt_import.py),
     # numbers and D2 comparison (analytics/xbt_stats.py), display (xbt_display.py). Not tied to the

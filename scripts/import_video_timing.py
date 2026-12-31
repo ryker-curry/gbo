@@ -19,12 +19,15 @@ def main():
     ap.add_argument("csv")
     ap.add_argument("--date", required=True, help="game date, YYYY-MM-DD")
     ap.add_argument("--opponent", help="opponent name (needed when GBO has two games that day)")
+    ap.add_argument("--game-id", type=int, help="GBO game number, for a doubleheader the pitchers can't settle")
     ap.add_argument("--model", help="locked pitcher model output (gbo-tracker output/<game>/pitcher.csv): timing + review flags come from it")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     db = get_session()
     try:
-        rep = import_file(db, a.csv, date.fromisoformat(a.date), a.opponent, a.dry_run, model_path=a.model)
+        rep = import_file(db, a.csv, date.fromisoformat(a.date), a.opponent, a.dry_run, model_path=a.model, game_id=a.game_id)
+    except ValueError as e:
+        raise SystemExit(f"STOPPED: {e}")
     finally:
         db.close()
     print(f"{rep['rows']} pitches, {rep['flagged']} flagged for review")

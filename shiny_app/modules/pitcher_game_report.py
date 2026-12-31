@@ -945,7 +945,7 @@ def pitcher_game_report_server(input, output, session, app_state):
             {"label": "Same hold back-to-back", "value": "—" if rep["repeat_pct"] is None else f"{rep['repeat_pct']}%",
              "sub": None if rep["longest_same"] is None else f"longest run: {rep['longest_same']} in a row"},
             {"label": "Time to plate", "value": f2(rep["ttp_median"]),
-             "sub": None if rep["ttp_fastest"] is None else f"fastest {f2(rep['ttp_fastest'])}"},
+             "sub": None if rep["ttp_fastest"] is None else f"fastest {f2(rep['ttp_fastest'])} · {rep['ttp_n']} timed"},
             {"label": "Slide step", "value": "—" if rep["slide_pct"] is None else f"{rep['slide_pct']}%",
              "sub": (f"to plate: slide {f2(rep['ttp_slide'])} · normal {f2(rep['ttp_normal'])}"
                      if rep["ttp_slide"] is not None and rep["ttp_normal"] is not None
@@ -991,7 +991,7 @@ def pitcher_game_report_server(input, output, session, app_state):
                  "Review win). Gold bar = within 0.3 s of the hold before it. Hold time from video is good to about 0.2 s a pitch, so "
                  "read repeats as a rhythm he fell into, not exact. Spread = how far his holds wander from his own "
                  "median (bigger = harder to time).", class_="text-muted small"),
-            ui.tags.details(ui.tags.summary("Every runners-on pitch"), ui_helpers.render_dict_table(table)),
+            ui.tags.details(ui.tags.summary("Every runners-on pitch with a timed hold"), ui_helpers.render_dict_table(table)),
             ui.h6("Replay", style="margin-top:14px;"),
             replay_block,
         )

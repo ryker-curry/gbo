@@ -46,6 +46,8 @@ SKIP_TABLES = {
     "whoop_connect_links", "app_errors", "weekly_report_sends", "team_report_sends",
     "game_video_clips", "bullpen_pitch_videos",
     "pitch_body_compare",                      # staff-only: could show how a real pitcher tips
+    "steal_run_runners", "steal_run_teams",    # every D2 runner by real name
+    "catcher_stance",                          # AWRE pitcher / batter names
     "bullpen_feedback",                        # coach notes: free text about real players
     "drive_video_files", "drive_video_sync",   # Drive file names and ids: real names, openable by link
 }

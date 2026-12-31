@@ -59,7 +59,8 @@ def build_play(r, vpt, names, game_label):
     pitcher = who(r.pitcher_player_id, r.pitcher_opponent_player_id, r.pitcher_name)
     if r.thrower != "pitcher" and not pitcher and vpt is not None:
         pitcher = vpt.pitcher_name
-    tr, th = _f(r.transfer_s), _f(r.throw_s)
+    # the model's exchange isn't used to race the clock: its pop time isn't approved yet (Dec 31 2026)
+    tr, th = (None if getattr(r, "exch_source", None) == "model" else _f(r.transfer_s)), _f(r.throw_s)
     base = dict(id=r.throw_id, game=game_label, game_id=r.game_id, date=r.game_date.isoformat() if r.game_date else None,
                 inning=r.inning_number, catcher=catcher, runner=runner, pitcher=pitcher,
                 our_catcher=bool(r.is_our_catcher), our_runner=bool(r.is_our_runner),

@@ -49,6 +49,7 @@ def summarize(rows):
         "pop": pop, "pop_from": "game throws" if use_game else "game throws + throwdowns",
         "pop_game": _med(pops_game), "pop_down": _med(pops_down), "best": round(min(both), 2) if both else None,
         "transfer": _med([_f(r.transfer_s) for r in to2]), "throw": _med([_f(r.throw_s) for r in to2]),
+        "exch_model": sum(1 for r in to2 if r.transfer_s is not None and getattr(r, "exch_source", None) == "model"),
         "attempts": len(att), "caught": sum(1 for r in att if r.result == "out"),
         "pickoffs": sum(1 for r in rows if r.throw_type == "pickoff"), "read": read,
         "last": max((r.game_date for r in rows), default=None),

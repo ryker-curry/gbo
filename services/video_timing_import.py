@@ -183,8 +183,50 @@ def build_model_records(rows, model_rows, game_date, opponent=None):
     return recs
 
 
-def link(db, recs, game_date, opponent=None):
-    """Fill player_id, game_id, game_pitch_id. Returns a short report dict."""
+def _pick_game(db, recs, games):
+    """Which of two games on the same day this file is (doubleheaders, Dec 31 2026): the one it was put in before,
+    else the only one where every PSU pitcher in the file threw. None when that doesn't settle it (a game not charted
+    yet, or the same pitchers in both)."""
+    ids = {g.game_id: g for g in games}
+    awre = {r.get("awre_game_id") for r in recs} - {None}
+    if awre:
+        before = {x for (x,) in db.query(VideoPitchTiming.game_id).filter(VideoPitchTiming.awre_game_id.in_(awre)).distinct()} & set(ids)
+        if len(before) == 1:
+            return ids[before.pop()]
+    if any(r["is_our_pitcher"] and not r.get("player_id") for r in recs):
+        return None
+    ours = {r["player_id"] for r in recs if r["is_our_pitcher"]}
+    threw = {g: {p for (p,) in db.query(GamePitch.our_player_id).filter(
+        GamePitch.game_id == g, GamePitch.is_our_team_batting.isnot(True)).distinct()} for g in ids}
+    if not ours or not all(threw.values()):
+        return None
+    fits = [g for g, who in threw.items() if ours <= who]
+    return ids[fits[0]] if len(fits) == 1 else None
+
+
+def _check_not_taken(db, recs, game, chosen=False):
+    """A GBO game that already holds another AWRE game's pitches, or that none of this file's pitchers threw in, is the
+    other half of a doubleheader. chosen (--game-id): the pitchers aren't checked, and a file already in GBO can be
+    moved, so two games saved the wrong way round can be put right one at a time."""
+    awre = {r.get("awre_game_id") for r in recs} - {None}
+    if chosen and awre and db.query(VideoPitchTiming.timing_id).filter(VideoPitchTiming.awre_game_id.in_(awre), VideoPitchTiming.game_id.isnot(None),
+                                                                      VideoPitchTiming.game_id != game.game_id).first():
+        return
+    if not chosen:
+        ours = {r.get("player_id") for r in recs if r["is_our_pitcher"]}
+        threw = {p for (p,) in db.query(GamePitch.our_player_id).filter(GamePitch.game_id == game.game_id, GamePitch.is_our_team_batting.isnot(True)).distinct()}
+        if ours and None not in ours and threw and not ours & threw:
+            raise ValueError(f"none of this file's PSU pitchers threw in GBO game {game.game_id}. If it's the other game of a doubleheader, add that "
+                             "game to GBO first; if it is the right game, add --game-id. Nothing saved.")
+    other = {x for (x,) in db.query(VideoPitchTiming.awre_game_id).filter(VideoPitchTiming.game_id == game.game_id).distinct()} - awre - {None}
+    if awre and other:
+        raise ValueError(f"GBO game {game.game_id} already has pitch timing from AWRE game {', '.join(map(str, sorted(other)))}. "
+                         "Is this the other game of the doubleheader? Nothing saved.")
+
+
+def link(db, recs, game_date, opponent=None, game_id=None):
+    """Fill player_id, game_id, game_pitch_id. Returns a short report dict.
+    game_id: the GBO game, for a doubleheader the pitchers can't settle (see _pick_game)."""
     players = {(p.first_name or "").strip().lower() + " " + (p.last_name or "").strip().lower(): p.player_id
                for p in db.query(Player).all()}
     for rec in recs:
@@ -192,10 +234,19 @@ def link(db, recs, game_date, opponent=None):
             rec["player_id"] = players.get(rec["pitcher_name"].strip().lower())
 
     q = db.query(Game).filter(Game.game_date == game_date, Game.is_intrasquad.isnot(True))
-    games = q.all()
-    if opponent and len(games) > 1:
+    games = q.order_by(Game.game_id).all()
+    if game_id:
+        if game_id not in {g.game_id for g in games}:
+            raise ValueError(f"GBO game {game_id} isn't a game on {game_date}. Nothing saved.")
+        games = [g for g in games if g.game_id == game_id]
+    elif opponent and len(games) > 1:
         games = [g for g in games if opponent.lower() in (g.opponent_name or "").lower()]
-    game = games[0] if len(games) == 1 else None
+    game = games[0] if len(games) == 1 else _pick_game(db, recs, games) if games else None
+    if len(games) > 1 and game is None:
+        raise ValueError(f"GBO has {len(games)} games on {game_date} that fit (game numbers {', '.join(str(g.game_id) for g in games)}), and the "
+                         "pitchers don't settle which one this is. Chart both games first, or add --game-id with the right number. Nothing saved.")
+    if game:
+        _check_not_taken(db, recs, game, chosen=bool(game_id))
     report = {"game_id": game.game_id if game else None, "games_found": len(games),
               "our_pitchers_unmatched": sorted({r["pitcher_name"] for r in recs if r["is_our_pitcher"] and not r.get("player_id")} - {None}),
               "pitches_linked": 0}
@@ -275,13 +326,13 @@ def save(db, recs):
     return added, updated
 
 
-def import_file(db, path, game_date, opponent=None, dry_run=False, model_path=None):
+def import_file(db, path, game_date, opponent=None, dry_run=False, model_path=None, game_id=None):
     """model_path: the locked pitcher model's pitcher.csv (game-day upload, Dec 22 2026); without it, the Nov 27 rules."""
     if model_path:
         recs = build_model_records(parse_rows(path), parse_rows(model_path), game_date, opponent)
     else:
         recs = build_records(parse_rows(path), game_date, opponent)
-    report = link(db, recs, game_date, opponent)
+    report = link(db, recs, game_date, opponent, game_id)
     report["rows"] = len(recs)
     report["flagged"] = sum(1 for r in recs if r.get("flag"))
     if not dry_run:

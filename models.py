@@ -3122,6 +3122,7 @@ class CatcherThrowTiming(Base):
     base = Column(Integer, nullable=True)                 # 2 or 3 (1 = back-pick at first)
     inning_number = Column(Integer, nullable=True)
     transfer_s = Column(Numeric(5, 3), nullable=True)
+    exch_source = Column(String(8), nullable=True)        # transfer_s: 'model' (scripts/import_exchange_model.py) or 'hand' / NULL
     throw_s = Column(Numeric(5, 3), nullable=True)
     pop_time = Column(Numeric(5, 3), nullable=True)
     result = Column(String(10), nullable=True)            # 'out' / 'safe' / None (throwdown)
@@ -3202,3 +3203,105 @@ class XbtChance(Base):
     reviewed_by_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Basestealing run value (Dec 31 2026, Ryker; tracker #82). One row per
+# runner / team per season for all of D2, from box-score play-by-play. Made by
+# gbo-tracker tools/defense/steal_rv.py; a new file replaces that season.
+# Import: scripts/import_steal_rv.py. Numbers: analytics/steal_rv.py.
+# Table setup: python3 -m migrations.migrate_steal_rv
+# ---------------------------------------------------------------------------
+
+class StealRunRunner(Base):
+    """opps = plate appearances with a base to steal. steal_runs = runs above
+    an average D2 runner. d2_rank only with 60+ opps. Pickoffs (po) aren't in
+    att_pct or sb_pct. player_id: PSU players GBO knows."""
+    __tablename__ = "steal_run_runners"
+    __table_args__ = (UniqueConstraint("season", "team", "runner", name="uq_steal_run_runner"),)
+
+    steal_run_runner_id = Column(Integer, primary_key=True)
+    season = Column(Integer, nullable=False)
+    team = Column(String(120), nullable=False)
+    is_d2 = Column(Boolean, nullable=False, default=True)
+    runner = Column(String(120), nullable=False)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="SET NULL"), nullable=True, index=True)
+    opps = Column(Integer, nullable=False)
+    sb = Column(Integer, nullable=False)
+    cs = Column(Integer, nullable=False)
+    po = Column(Integer, nullable=False)
+    att_pct = Column(Float, nullable=True)
+    sb_pct = Column(Float, nullable=True)
+    bases_gained = Column(Float, nullable=True)
+    steal_runs = Column(Float, nullable=False)
+    d2_rank = Column(Integer, nullable=True)
+
+
+class StealRunTeam(Base):
+    """run_ = its own runners; def_ = what its pitchers and catchers allowed
+    (def_runs_saved: + = good for the defense)."""
+    __tablename__ = "steal_run_teams"
+    __table_args__ = (UniqueConstraint("season", "team", name="uq_steal_run_team"),)
+
+    steal_run_team_id = Column(Integer, primary_key=True)
+    season = Column(Integer, nullable=False)
+    team = Column(String(120), nullable=False)
+    is_d2 = Column(Boolean, nullable=False, default=True)
+    run_opps = Column(Integer, nullable=False)
+    run_sb = Column(Integer, nullable=False)
+    run_cs = Column(Integer, nullable=False)
+    run_po = Column(Integer, nullable=False)
+    run_att_pct = Column(Float, nullable=True)
+    run_sb_pct = Column(Float, nullable=True)
+    run_steal_runs = Column(Float, nullable=False)
+    run_rank = Column(Integer, nullable=True)
+    def_opps = Column(Integer, nullable=False)
+    def_sb = Column(Integer, nullable=False)
+    def_cs = Column(Integer, nullable=False)
+    def_po = Column(Integer, nullable=False)
+    def_sb_pct = Column(Float, nullable=True)
+    def_runs_saved = Column(Float, nullable=False)
+    def_rank = Column(Integer, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Catcher stance at release from AWRE game video (Dec 31 2026, Ryker; tracker
+# #81). One row per pitch, both teams' catchers. Import:
+# scripts/import_catcher_stance.py. Numbers: analytics/catcher_stance.py.
+# Table setup: python3 -m migrations.migrate_catcher_stance
+# ---------------------------------------------------------------------------
+
+class CatcherStance(Base):
+    """stance: 'L knee down', 'R knee down', 'L knee down, R knee down',
+    'squat', 'L leg out', 'L leg out, R knee down', or NULL (not measured).
+    A knee is down when it's under 9 in off the ground at release (Savant's
+    rule). player_id / opponent_player_id come from the game's lineup.
+    review_flags are about measurements that aren't shown, so they don't hold
+    the stance back. detail = the model's other columns, internal only."""
+    __tablename__ = "catcher_stance"
+
+    catcher_stance_id = Column(Integer, primary_key=True)
+    awre_game_id = Column(Integer, nullable=False)
+    awre_log_id = Column(BigInteger, nullable=False, unique=True)
+    game_id = Column(Integer, ForeignKey("games.game_id", ondelete="CASCADE"), nullable=False, index=True)
+    game_date = Column(Date, nullable=False)
+    is_our_catcher = Column(Boolean, nullable=False)
+    player_id = Column(Integer, ForeignKey("players.player_id", ondelete="CASCADE"), nullable=True, index=True)
+    opponent_player_id = Column(Integer, ForeignKey("opponent_players.opponent_player_id", ondelete="SET NULL"), nullable=True, index=True)
+    game_pitch_id = Column(Integer, ForeignKey("game_pitches.game_pitch_id", ondelete="SET NULL"), nullable=True)
+    inning_number = Column(Integer, nullable=True)
+    is_top = Column(Boolean, nullable=True)
+    balls_before = Column(Integer, nullable=True)
+    strikes_before = Column(Integer, nullable=True)
+    runners_on = Column(Boolean, nullable=True)      # from the pitcher timing of the same AWRE pitch
+    pitcher_name = Column(String(120), nullable=True)
+    batter_name = Column(String(120), nullable=True)
+    batter_side = Column(String(1), nullable=True)
+    pitch_result = Column(String(60), nullable=True)
+    stance = Column(String(40), nullable=True)
+    knee_down = Column(Boolean, nullable=True)
+    review_flags = Column(Text, nullable=True)
+    review_status = Column(String(12), nullable=False, default="auto")   # auto / rejected (left out)
+    detail = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

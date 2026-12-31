@@ -167,12 +167,12 @@ def catchers_table(cs, pitcher_ttp=None):
     for c in cs:
         s = c["s"]
         body.append(f'<tr><td><b>{_e(c["name"])}</b></td><td><b>{_n(s["pop"])}</b> <span class="muted small">{_e(s["pop_from"])}</span></td>'
-                    f'<td>{_n(s["best"])}</td><td>{_n(s["transfer"])}</td><td>{_n(s["throw"])}</td>'
+                    f'<td>{_n(s["best"])}</td><td>{_n(s["transfer"])}{f' <span class="muted small">{s["exch_model"]} by the model</span>' if s.get("exch_model") else ""}</td><td>{_n(s["throw"])}</td>'
                     f'<td>{s["game_throws"]} / {s["throwdowns"]}</td><td>{s["caught"]} of {s["attempts"]}</td>'
                     f'<td class="l">{_e(s["read"] or "—")}</td></tr>')
     return ('<table class="mini"><thead><tr><th>Catcher</th><th>Pop to 2B</th><th>Best</th><th>Transfer</th><th>Throw</th>'
             '<th>Game / throwdowns</th><th>CS</th><th class="l">Read</th></tr></thead><tbody>' + "".join(body) + '</tbody></table>'
-            f'<p class="muted small">Seconds. Pop = transfer (mitt to release) + throw (release to the bag). Uses game throws when he has 2+, '
+            f'<p class="muted small">Seconds. Pop = transfer (mitt to release) + throw (release to the bag), hand-timed throws only. Uses game throws when he has 2+, '
             f'otherwise throwdowns too. Read: {QUICK_POP:.2f} or quicker = strong, {SLOW_POP:.2f}+ = slow (rough guide). '
             'Add the pitcher\'s time to plate (Opponent Pitchers) -- about 3.3 s total is the line for an average runner.</p>')
 

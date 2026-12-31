@@ -10,7 +10,7 @@ pitches carry hold_time / time_to_release / time_to_plate, `looks` once the
 Game Video Timer tags them), catcher_throw_timing (pitcher pickoff throws,
 thrower = 'pitcher') and game_runner_events (SB / CS / picked off).
 
-Measures (all on runners-on pitches with a hold time):
+Measures (runners-on pitches; the hold ones need a hold time):
   - Hold range / median / spread (standard deviation) -- spread vs every PSU
     pitcher outing with at least MIN_SPREAD_PITCHES timed holds.
   - Repeats: back-to-back holds within REPEAT_TOL_S of each other, as a share
@@ -95,8 +95,10 @@ def report(rows, staff_by_outing=None, pickoffs=None, sb=None, cs=None, picked_o
     from analytics import leg_lift
     rs = held(rows)
     holds = [_f(_g(r, "hold_time")) for r in rs]
-    ttp = [_f(_g(r, "time_to_plate")) for r in rs if _g(r, "time_to_plate") is not None]
-    ttr = [_f(_g(r, "time_to_release")) for r in rs if _g(r, "time_to_release") is not None]
+    # every runners-on pitch, with or without a hold time, so it matches the coach report (Dec 31 2026)
+    on = [r for r in rows if _g(r, "runners_on")]
+    ttp = [_f(_g(r, "time_to_plate")) for r in on if _g(r, "time_to_plate") is not None]
+    ttr = [_f(_g(r, "time_to_release")) for r in on if _g(r, "time_to_release") is not None]
     looks = [_g(r, "looks") for r in rs if _g(r, "looks") is not None]
     sp = spread(holds)
     rep_pct, longest = repeats(holds)
@@ -114,7 +116,7 @@ def report(rows, staff_by_outing=None, pickoffs=None, sb=None, cs=None, picked_o
         "staff_outings": len(others),
         "staff_spread_median": round(median(others.values()), 2) if others else None,
         "repeat_pct": rep_pct, "longest_same": longest,
-        "ttp_median": round(median(ttp), 2) if ttp else None, "ttp_fastest": round(min(ttp), 2) if ttp else None,
+        "ttp_n": len(ttp), "ttp_median": round(median(ttp), 2) if ttp else None, "ttp_fastest": round(min(ttp), 2) if ttp else None,
         "ttr_median": round(median(ttr), 2) if ttr else None,
         "looks_per_pitch": round(sum(looks) / len(looks), 1) if looks else None,
         "looks_tagged": len(looks),

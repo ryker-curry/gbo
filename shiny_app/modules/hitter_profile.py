@@ -97,6 +97,18 @@ DISCIPLINE_PERCENTILE_METRICS = [
 
 # Dec 2026, Ryker (Deep Dive cleanup, same as Pitcher Deep Dive): five tabs a
 # coach can read fast; every older view stays full-length under "Research".
+def _steal_section(db, pid):
+    from analytics import steal_rv
+    import steal_rv_display
+    return steal_rv_display.hitter_section(steal_rv.player_lines(db, pid))
+
+
+def _stance_section(db, pid):
+    from analytics import catcher_stance
+    import catcher_stance_display
+    return catcher_stance_display.catcher_section(catcher_stance.catcher_season(db, pid))
+
+
 HP_TABS = {"tab_summary": "Summary", "tab_approach": "Approach", "tab_matchups": "Matchups",
            "tab_contact": "Contact", "tab_trends": "Trends"}
 HP_TAB_PARTS = {
@@ -958,9 +970,18 @@ def hitter_profile_server(input, output, session, app_state):
         try:
             pid = _current_player_id(db)
             line = xbt_stats.player_line(db, pid) if pid else None
+            # Dec 31 2026 (Ryker): steal run value, and stance at release for catchers -- his own only.
+            parts = [xbt_display.hitter_section(line)]
+            for section in (_steal_section, _stance_section):
+                try:
+                    parts.append(section(db, pid) if pid else None)
+                except Exception:  # noqa: BLE001 -- table not created yet, or a bad row: the rest of the page still shows
+                    import sys as _sys, error_log as _el
+                    db.rollback()
+                    _el.record(*_sys.exc_info(), output_name="hp_baserunning_section")
         finally:
             db.close()
-        return xbt_display.hitter_section(line)
+        return ui.div(*parts) if any(p is not None for p in parts) else None
 
     @render.ui
     def hp_situational_section():

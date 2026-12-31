@@ -209,3 +209,82 @@ def test_relink_clears_a_link_that_no_longer_holds():
              "balls_before": 0, "strikes_before": 0, "outs_before": 0}]
     link(db, recs, day)
     assert recs[0]["game_pitch_id"] is None and recs[0]["game_id"] == 1
+
+
+def test_doubleheader_goes_to_the_right_game():
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import models as m
+    from services.video_timing_import import link, save
+    eng = create_engine("sqlite://")
+    m.Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    day = date(2027, 2, 12)
+    for i, last in ((1, "One"), (2, "Two"), (3, "Both")):
+        db.add(m.Player(player_id=i, first_name="P", last_name=last, team_id=1))
+    for g in (1, 2):
+        db.add(m.Game(game_id=g, game_date=day, opponent_name="Metro State", is_intrasquad=False, created_by_user_id=1))
+
+    def chart(g, pid, n):
+        db.add(m.GamePitch(game_pitch_id=n, game_id=g, pitch_sequence=n, inning=1, is_our_team_batting=False, is_pitch=True, our_player_id=pid,
+                           pa_pitch_number=1, balls_before=0, strikes_before=0, outs_before=0, bases_before="000"))
+        db.commit()
+
+    def file(awre, *who):
+        return [{"awre_game_id": awre, "awre_log_id": awre * 10 + i, "game_date": day, "is_our_pitcher": True, "pitcher_name": w, "inning_number": 1,
+                 "balls_before": 0, "strikes_before": 0, "outs_before": 0} for i, w in enumerate(who)]
+    chart(1, 1, 1), chart(1, 3, 2)
+    with pytest.raises(ValueError, match="1, 2"):              # game 2 not charted yet: don't guess
+        link(db, file(71, "P One"), day, "Metro State")
+    chart(2, 2, 3), chart(2, 3, 4)
+    first, second = file(71, "P One", "P Both"), file(72, "P Two", "P Both")
+    assert link(db, first, day, "Metro State")["game_id"] == 1 and link(db, second, day, "Metro State")["game_id"] == 2
+    save(db, first)
+    both = file(73, "P Both")                                  # pitched in both: needs the number
+    with pytest.raises(ValueError, match="--game-id"):
+        link(db, both, day, "Metro State")
+    with pytest.raises(ValueError, match="already has"):
+        link(db, both, day, "Metro State", game_id=1)
+    with pytest.raises(ValueError, match="isn't a game on"):
+        link(db, both, day, "Metro State", game_id=9)
+    assert link(db, both, day, "Metro State", game_id=2)["game_id"] == 2
+    save(db, both)
+    assert link(db, file(73, "P Both"), day, "Metro State")["game_id"] == 2      # remembered on the next upload
+    for f, g in ((file(71, "P One", "P Both"), 2), (file(73, "P Both"), 1)):                # the wrong way round can be put right
+        link(db, f, day, game_id=g)
+        save(db, f)
+    assert dict(db.query(m.VideoPitchTiming.awre_game_id, m.VideoPitchTiming.game_id)) == {71: 2, 73: 1}
+
+
+def test_second_game_never_lands_in_the_only_game():
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import models as m
+    from services.video_timing_import import link, save
+    eng = create_engine("sqlite://")
+    m.Base.metadata.create_all(eng)
+    db = sessionmaker(bind=eng)()
+    day = date(2027, 2, 12)
+    db.add_all([m.Player(player_id=i, first_name="P", last_name=n, team_id=1) for i, n in ((1, "One"), (2, "Two"))])
+    db.add(m.Game(game_id=1, game_date=day, opponent_name="Metro State", is_intrasquad=False, created_by_user_id=1))
+    db.add(m.GamePitch(game_pitch_id=1, game_id=1, pitch_sequence=1, inning=1, is_our_team_batting=False, is_pitch=True, our_player_id=1,
+                       pa_pitch_number=1, balls_before=0, strikes_before=0, outs_before=0, bases_before="000"))
+    db.commit()
+    file = lambda awre, who: [{"awre_game_id": awre, "awre_log_id": awre, "game_date": day, "is_our_pitcher": True, "pitcher_name": who,
+                               "inning_number": 1, "balls_before": 0, "strikes_before": 0, "outs_before": 0}]
+    with pytest.raises(ValueError, match="none of this file"):       # game 2's file first
+        link(db, file(72, "P Two"), day)
+    one = file(71, "P One")
+    assert link(db, one, day)["game_id"] == 1
+    save(db, one)
+    with pytest.raises(ValueError, match="already has"):              # same pitcher again, game 2 not in GBO
+        link(db, file(72, "P One"), day)
+
+
+def test_time_to_plate_counts_pitches_without_a_hold():
+    from analytics import hold_mix as hm
+    row = lambda hold, ttp, on=True: {"runners_on": on, "hold_time": hold, "time_to_plate": ttp, "time_to_release": ttp - .4}
+    r = hm.report([row(1.0, 1.50), row(None, 1.30), row(None, 1.20), row(None, 1.0, on=False)])
+    assert (r["pitches"], r["ttp_median"], r["ttp_fastest"], r["ttr_median"]) == (1, 1.30, 1.20, .90)

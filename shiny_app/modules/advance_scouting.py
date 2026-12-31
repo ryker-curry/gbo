@@ -417,6 +417,17 @@ def advance_scouting_server(input, output, session, app_state):
                     xbt_html = xbt_display.scouting_block(xbt_stats.scouting_team_line(db, team.team_name)) if team else ""
                 except Exception:
                     db.rollback(); xbt_html = ""
+                # Dec 31 2026 (Ryker): stealing (their runners, and running on them) and their catchers' stance.
+                # Staff only: this page can be published to our pitchers.
+                if _staff() and team:
+                    from analytics import catcher_stance, steal_rv
+                    import catcher_stance_display, steal_rv_display
+                    for block in (lambda: steal_rv_display.scouting_block(steal_rv.scouting(db, team.team_name)),
+                                  lambda: catcher_stance_display.scouting_block(catcher_stance.opponent_catchers(db, r.opponent_team_id))):
+                        try:
+                            xbt_html = block() + xbt_html
+                        except Exception:
+                            db.rollback()
                 html = render_hitter_breakdown(data, catchers, team.team_name if team else "", xbt_html)
                 return ui.div(ui.HTML(html), style="padding:8px 0 24px;overflow-x:auto;")
             data = adv.build(db, r.opponent_team_id, r.roles or {}, lines)
