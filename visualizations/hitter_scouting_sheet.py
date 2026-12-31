@@ -166,8 +166,9 @@ def catchers_table(cs, pitcher_ttp=None):
     body = []
     for c in cs:
         s = c["s"]
+        by_model = f' <span class="muted small">{s["exch_model"]} by the model</span>' if s.get("exch_model") else ""
         body.append(f'<tr><td><b>{_e(c["name"])}</b></td><td><b>{_n(s["pop"])}</b> <span class="muted small">{_e(s["pop_from"])}</span></td>'
-                    f'<td>{_n(s["best"])}</td><td>{_n(s["transfer"])}{f' <span class="muted small">{s["exch_model"]} by the model</span>' if s.get("exch_model") else ""}</td><td>{_n(s["throw"])}</td>'
+                    f'<td>{_n(s["best"])}</td><td>{_n(s["transfer"])}{by_model}</td><td>{_n(s["throw"])}</td>'
                     f'<td>{s["game_throws"]} / {s["throwdowns"]}</td><td>{s["caught"]} of {s["attempts"]}</td>'
                     f'<td class="l">{_e(s["read"] or "—")}</td></tr>')
     return ('<table class="mini"><thead><tr><th>Catcher</th><th>Pop to 2B</th><th>Best</th><th>Transfer</th><th>Throw</th>'
