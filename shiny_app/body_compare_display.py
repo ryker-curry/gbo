@@ -85,8 +85,11 @@ def takeaway(name, finds, gap):
     return out
 
 
-def _figure(frames):
-    return [[c for j in JOINTS for c in f[j]] for f in frames]
+def _figure(frames, lefty=False):
+    """Stored figures all throw to the right (lefties were flipped to compare).
+    Turn a lefty back around so he looks like a lefty."""
+    k = -1 if lefty else 1
+    return [[c for j in JOINTS for c in (k * f[j][0], f[j][1])] for f in frames]
 
 
 def _findings_ui(finds):
@@ -125,7 +128,7 @@ def card(db, player_id):
         name, stats = r.pitch_type.type_name, r.payload["stats"]
         finds = [f for f in (finding(k, stats.get(k)) for k in MEASURES) if f]
         gap = rapsodo_gap([d[r.pitch_type_id] + d[r.fastball_type_id] for d in readings.values() if r.pitch_type_id in d and r.fastball_type_id in d])
-        data.append({"name": name, "color": get_pitch_color(name), "fb": _figure(r.payload["fb"]), "alt": _figure(r.payload["alt"]), "at": r.payload["at"]})
+        data.append({"name": name, "color": get_pitch_color(name), "lefty": bool(r.payload.get("lefty")), "fb": _figure(r.payload["fb"], r.payload.get("lefty")), "alt": _figure(r.payload["alt"], r.payload.get("lefty")), "at": r.payload["at"]})
         panels.append(ui.div(
             {"data-bc-panel": str(i), "style": "" if i == 0 else "display:none;"},
             ui.p(ui.strong(" ".join(takeaway(name, finds, gap))), class_="mb-2"),
@@ -149,7 +152,7 @@ def card(db, player_id):
             ui.div(*panels),
             class_="gbo-bc-grid",
         ),
-        ui.p("Typical body position on each pitch, from the AWRE side camera at 30 frames a second. Lefties are flipped to face the same way. "
+        ui.p("Typical body position on each pitch, from the AWRE side camera at 30 frames a second. Righties throw to the right, lefties to the left. "
              "The list is the measurement and the picture is an average, so sizes won't match exactly. "
              "Steady: at least 10 of the pitch, 3 or more games, and no more than one game going the other way. Early look: probably real, but from fewer pitches or games. "
              "Rapsodo uses games and bullpens, only days he threw both pitches.", class_="text-muted small mt-3 mb-0"),
@@ -229,7 +232,7 @@ BODY_COMPARE_JS = r"""
       if (near) {   // close-up of the upper body, where the gaps are
         var cx = (a[4] + b[4]) / 20, cy = (a[5] + b[5]) / 20; box = [cx - 32, cy - 24, 64, 48];
         if (f === o.at[2]) [[a, this.d.fb.color, o.fb], [b, o.color, o.alt]].forEach(function (z) {
-          var x = Math.min(a[8], b[8]) / 10, y = Math.min.apply(null, z[2].slice(22, 36).map(function (k) { return k[9]; })) / 10; extra += '<path d="M' + (x - 16) + ',' + y + 'H' + (x - 2) + '" stroke="' + z[1] + '" stroke-width=".7" stroke-dasharray="1.6 1.2"/>'; });
+          var s = o.lefty ? -1 : 1, x = s * Math.min(s * a[8], s * b[8]) / 10, y = Math.min.apply(null, z[2].slice(22, 36).map(function (k) { return k[9]; })) / 10; extra += '<path d="M' + (x - s * 16) + ',' + y + 'H' + (x - s * 2) + '" stroke="' + z[1] + '" stroke-width=".7" stroke-dasharray="1.6 1.2"/>'; });
       } else box = o.box || (o.box = this.fit(o));
       var w = near ? 0 : 1;
       this.$('[data-bc="stage"]').innerHTML = '<svg viewBox="' + box.join(' ') + '" role="img" aria-label="Side view of his body on the fastball and the ' + esc(o.name) + '">' +

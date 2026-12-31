@@ -81,3 +81,13 @@ def test_card(db):
     assert "Elbow at its highest 2.4 in lower" in html and "Hands" not in html and "gbo-body-compare" in html
     data = json.loads(html.split('type="application/json">')[1].split("</script>")[0])
     assert len(data["pitches"][0]["fb"]) == 37 and len(data["pitches"][0]["fb"][0]) == 26
+
+
+def test_lefty_is_drawn_as_a_lefty(db):
+    def fig(lefty):
+        load(db, [{**row("Alan Mctest", rel_elbow={}), "lefty": lefty}])
+        html = str(bcd.card(db, 1))
+        return json.loads(html.split('type="application/json">')[1].split("</script>")[0])["pitches"][0]
+    r, l = fig(False), fig(True)
+    assert l["lefty"] and not r["lefty"]
+    assert [-x for x in r["fb"][0][::2]] == l["fb"][0][::2] and r["fb"][0][1::2] == l["fb"][0][1::2]
