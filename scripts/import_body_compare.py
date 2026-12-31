@@ -38,6 +38,8 @@ def load(db, rows):
         p = match_player(players, r["pitcher"])
         if p is None:
             problems.append(f"no single match for pitcher {r['pitcher']}")
+        elif p.throws in ("L", "R") and (p.throws == "L") != bool(r["lefty"]):
+            problems.append(f"{r['pitcher']} throws {p.throws} in GBO but the file has him {'left' if r['lefty'] else 'right'}-handed")
         for t in (r["pitch"], r["fastball"]):
             if t not in types:
                 problems.append(f"unknown pitch type {t}")

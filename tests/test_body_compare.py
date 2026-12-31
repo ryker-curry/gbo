@@ -91,3 +91,25 @@ def test_lefty_is_drawn_as_a_lefty(db):
     r, l = fig(False), fig(True)
     assert l["lefty"] and not r["lefty"]
     assert [-x for x in r["fb"][0][::2]] == l["fb"][0][::2] and r["fb"][0][1::2] == l["fb"][0][1::2]
+
+
+def test_staff_note():
+    sizes = {("breaking balls", "rel_elbow"): {i: d for i, d in enumerate([-2, -1.5, -1, -3, -.2, .5, 1])}}   # pitcher 0 is him
+    note = lambda *a: bcd.staff_note(sizes, 0, *a)
+    assert note("Slider", "rel_elbow", -2) == ("common", "Common on our staff: 3 of 6 others")
+    assert note("Curveball", "rel_elbow", 2)[0] == "unusual"
+    assert note("Changeup", "rel_elbow", -2) is None and note("Slider", "tilt_max", 4) is None
+    assert bcd.staff_note({("breaking balls", "rel_elbow"): {1: -2, 2: -2}}, 0, "Slider", "rel_elbow", -2) is None
+
+
+def test_every_measure_can_be_shown():
+    assert set(bcd.MIN_SIZE) == set(bcd.MEASURES) and {m[0] for m in bcd.MEASURES.values()} == set(bcd.AT)
+    assert all(f"{k}: {{ b:" in bcd.BODY_COMPARE_JS for k in bcd.MEASURES)
+
+
+def test_import_stops_on_the_wrong_throwing_hand(db):
+    db.get(m.Player, 1).throws = "L"; db.commit()
+    with pytest.raises(ValueError, match="throws L"):
+        load(db, [row("Alan Mctest")])
+    load(db, [{**row("Alan Mctest"), "lefty": True}])
+    assert db.query(m.PitchBodyCompare).count() == 1
