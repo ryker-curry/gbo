@@ -198,7 +198,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
                    _numeric(ui.input_text("bl_call", "Pitch call", placeholder="24 or 214"), "numeric"), class_="gbo-bl-two"),
             ui.output_ui("bl_call_says"),
             ui.output_ui("bl_grid"),
-            ui.input_radio_buttons("bl_view", None, {"catcher": "Catcher's view", "pitcher": "Pitcher's view"}, inline=True),
+            ui.input_radio_buttons("bl_view", None, {"pitcher": "Pitcher's view", "catcher": "Catcher's view"}, inline=True),
             _numeric(ui.input_text("bl_velo", "Velo (mph, optional)", placeholder="88.4")),
             ui.input_radio_buttons("bl_mode", "Result", {"score": "Score it 0, 1 or 2", "spot": "Mark the actual spot"}, inline=True),
             ui.output_ui("bl_result"),
@@ -285,7 +285,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
         call, _kind, _problem = _read_call("bl_call", "bl_type")
         zones = [1, 2, 3, 4, 5]
         ends = list(blog.side_labels(info["throws"]))
-        if _get("bl_view", "catcher") == "pitcher":
+        if _get("bl_view", "pitcher") == "pitcher":
             zones.reverse()
             ends.reverse()
         cells = [_btn(f"{lv}{z}", "bl_cell", f"{lv}{z}", bool(call) and (call[0], call[2]) == (lv, z), "" if lv > 1 and 1 < z < 5 else "out",
@@ -304,7 +304,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
             return None
         if _get("bl_mode", "score") == "spot":
             return ui.div(
-                ui.p("Tap where the pitch crossed (catcher's view).", class_="small mb-1"),
+                ui.p(f"Tap where the pitch crossed ({_get('bl_view', 'pitcher')}'s view).", class_="small mb-1"),
                 click_widgets.click_target(output_widget("bl_spot"), "bl_x", "bl_z"),
                 ui.layout_columns(ui.input_numeric("bl_x", "Side (ft, 0 = middle)", value=None, step=0.1),
                                   ui.input_numeric("bl_z", "Height (ft)", value=None, step=0.1), col_widths=[6, 6]),
@@ -322,7 +322,11 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
     def bl_spot():
         if _info() is None:
             return None
-        return click_widgets.build_clickable_widget(strike_zone.build_zone_selector_figure(marker_x=_get("bl_x"), marker_z=_get("bl_z")))
+        view = _get("bl_view", "pitcher")
+        fig = strike_zone.build_zone_selector_figure(marker_x=_get("bl_x"), marker_z=_get("bl_z"), view=view)
+        if view == "pitcher":   # mirror the picture; a tap still reads the real plate position
+            fig.update_xaxes(range=[strike_zone.X_MAX, strike_zone.X_MIN])
+        return click_widgets.build_clickable_widget(fig)
 
     @reactive.effect
     @reactive.event(input.bl_score)

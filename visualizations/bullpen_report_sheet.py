@@ -79,7 +79,7 @@ def _grid(r):
         return '<div class="small">Shows up once pitches have a call and a 0, 1 or 2.</div>'
     out = []
     for level in (4, 3, 2, 1):
-        for zone in (1, 2, 3, 4, 5):
+        for zone in (5, 4, 3, 2, 1):   # from the mound
             c = r["grid"].get((level, zone))
             inside = ' class="in"' if level > 1 and 1 < zone < 5 else ""
             tip = _e(call_text(level, zone, r["throws"]))
@@ -89,8 +89,8 @@ def _grid(r):
             share = c["points"] / c["possible"]
             tint = f' style="background:rgba(30,138,76,{0.04 + 0.66 * share ** 1.5:.2f})"' if c["n"] >= TINT_MIN else ""
             out.append(f'<div{inside}{tint} title="{tip}"><b>{c["points"]}/{c["possible"]}</b><span>{level}{zone} · {c["n"]} pitch{"es" if c["n"] != 1 else ""}</span></div>')
-    a, b = side_labels(r["throws"])
-    return (f'<div class="calls">{"".join(out)}</div><div class="ends"><span>{a}</span><span>catcher\'s view</span><span>{b}</span></div>'
+    b, a = side_labels(r["throws"])
+    return (f'<div class="calls">{"".join(out)}</div><div class="ends"><span>{a}</span><span>pitcher\'s view</span><span>{b}</span></div>'
             f'<div class="small">Points out of the most possible for each call. Darker green = better, shaded at {TINT_MIN}+ pitches.</div>')
 
 

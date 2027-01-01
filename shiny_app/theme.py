@@ -509,6 +509,9 @@ hr { border-color: var(--gbo-border); opacity: 1; }
 .gbo-details[open] > summary { border-bottom: 1px solid var(--gbo-border); }
 .gbo-details-in { padding: 4px 14px 10px; }
 /* Progress chart (visualizations/progress_chart.py) */
+/* Upright phone clips: as tall as the screen under the top bar; on a phone, full width */
+.gbo-video-big{width:100%;height:calc(100vh - 90px);min-height:420px;max-height:960px;background:#000;border-radius:10px;display:block}
+@media (max-width:700px){.gbo-video-big{height:min(calc(100vh - 110px),178vw);min-height:0}}
 .gbo-progress-svg{width:100%;height:auto;display:block;overflow:visible}
 .gbo-progress-svg .grid{stroke:var(--gbo-border);stroke-width:1}
 .gbo-progress-svg .axis{fill:var(--gbo-text-muted);font-size:11px;font-variant-numeric:tabular-nums}

@@ -594,7 +594,7 @@ def bullpen_tracking_server(input, output, session, app_state):
                 info = clip_info(v, logged.get((bullpen_id, v.pitch_number)), tracked.get((bullpen_id, v.pitch_number)))
                 panels.append(ui.accordion_panel(
                     info["label"],
-                    render_video_clip(v.video_url, height="320"),
+                    render_video_clip(v.video_url, big=True),
                     ui.p(info["detail"], class_="text-muted small mt-1") if info["detail"] else None,
                     ui.layout_columns(
                         ui.input_numeric(f"clip_num_{v.video_id}", "Pitch number", value=v.pitch_number, min=1, max=300),

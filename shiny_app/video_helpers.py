@@ -88,22 +88,25 @@ def drive_file_id(url: str):
     return None
 
 
-def render_video_clip(url: str, height: str = "480"):
+def render_video_clip(url: str, height: str = "480", big: bool = False):
     """Renders one clip, correctly, regardless of whether `url` is a
     Google Drive share link or a direct file URL (e.g. R2) -- see this
     module's docstring for why both exist in this app. This is the
     correct way to render EVERY video_url in this app -- never use a
     plain ui.tags.video/ui.tags.source pair directly on one, since that
-    silently fails to play for a Drive link."""
+    silently fails to play for a Drive link.
+
+    big: as tall as the screen allows (theme.py .gbo-video-big). Bullpen clips
+    are filmed upright, so height is what makes them easy to see."""
     file_id = drive_file_id(url)
     if file_id:
         preview_url = f"https://drive.google.com/file/d/{file_id}/preview"
         return ui.tags.iframe(
             src=preview_url, width="100%", height=height, loading="lazy",
-            allow="autoplay", style="border:0; max-width:100%;",
+            allow="autoplay; fullscreen", allowfullscreen="", class_="gbo-video-big" if big else None, style="border:0; max-width:100%;",
         )
     return ui.div(
-        ui.tags.video(ui.tags.source(src=url), controls=True, style="max-width:100%;"),
+        ui.tags.video(ui.tags.source(src=url), controls=True, class_="gbo-video-big" if big else None, style="max-width:100%;"),
         ui.p(
             ui.tags.a("Open video in a new tab", href=url, target="_blank", rel="noopener noreferrer"),
             class_="text-muted small mt-1",
@@ -116,7 +119,7 @@ def render_clip_list(clips, height: str = "320"):
     services.bullpen_video."""
     return ui.accordion(
         *[ui.accordion_panel(c["label"], ui.p(c["detail"], class_="text-muted small") if c.get("detail") else None,
-                             render_video_clip(c["url"], height=height), value=f"clip_{i}") for i, c in enumerate(clips)],
+                             render_video_clip(c["url"], height=height, big=True), value=f"clip_{i}") for i, c in enumerate(clips)],
         open=False, id=None,
     )
 
@@ -145,7 +148,7 @@ def render_session_clips(clips, session_video_url=None, height: str = "320", log
         ui.p(ui.strong(f"Video from Google Drive ({len(clips)} clip{'s' if len(clips) != 1 else ''})"), class_="mb-1"),
         ui.accordion(
             *[ui.accordion_panel(info["label"], ui.p(info["detail"], class_="text-muted small") if info["detail"] else None,
-                                 render_video_clip(v.video_url, height=height), value=f"clip_{v.video_id}")
+                                 render_video_clip(v.video_url, height=height, big=True), value=f"clip_{v.video_id}")
               for v in clips for info in [clip_info(v, (logged or {}).get((v.bullpen_id, v.pitch_number)), (tracked or {}).get((v.bullpen_id, v.pitch_number)))]],
             open=False, id=None,
         ),

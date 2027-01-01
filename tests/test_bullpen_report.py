@@ -118,3 +118,14 @@ def test_old_bullpens_stay_open_and_guest_sees_no_notes(db):
     db.commit()
     assert rep.player_can_open(build(db, 3), False) and not rep.player_can_open(build(db, 4), False)
     assert {"went_well", "next_focus"} <= set(scout_mode.BLANK_COLUMNS)
+
+
+def test_grids_are_from_the_mound(db):
+    import bullpen_report_display as disp
+    html = render_sheet(build(db))                                  # righty: arm side is on the right from the mound
+    assert html.index(">25<") < html.index("24 · ") < html.index(">21<")
+    assert html.index("<span>Glove Side</span><span>pitcher") < html.index("view</span><span>Arm Side")
+    box = str(disp.call_box("24", "R"))
+    assert box.index("Glove Side") < box.index("Arm Side")
+    cells = box.split("height:30px")[1:]
+    assert [i for i, c in enumerate(cells) if "--gbo-crimson" in c] == [11]      # knees row, second from the left

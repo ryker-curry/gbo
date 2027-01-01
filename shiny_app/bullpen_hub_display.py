@@ -353,7 +353,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
     @render.ui
     def hub_player():
         url = _playing()
-        return render_video_clip(url, height="420") if url else None
+        return render_video_clip(url, big=True) if url else None
 
     @render.ui
     def hub_chart():
@@ -512,7 +512,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
         c = _cmp[side]()
         if c is None:
             return None
-        return ui.div(render_video_clip(c[0], height="320"), ui.p(ui.strong(c[1]), class_="small mb-0 mt-1"),
+        return ui.div(render_video_clip(c[0], big=True), ui.p(ui.strong(c[1]), class_="small mb-0 mt-1"),
                       ui.p(c[2], class_="text-muted small") if c[2] else None)
 
     @render.ui
@@ -631,7 +631,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
     return {
         "overview": ui.output_ui("hub_home"),
         "video": ui.div(ui.output_ui("hub_video_filters"), ui.output_ui("hub_clip_picker"),
-                        ui.layout_columns(ui.output_ui("hub_player"), ui.output_ui("hub_chart"), col_widths={"sm": 12, "md": [7, 5]}),
+                        ui.layout_columns(ui.output_ui("hub_player"), ui.output_ui("hub_chart"), col_widths={"sm": 12, "md": [8, 4]}),
                         ui.output_ui("hub_clip_info"), ui.output_ui("hub_note_form")),
         "compare": ui.div(
             ui.output_ui("hub_compare_type"), ui.output_ui("hub_compare_pickers"),
