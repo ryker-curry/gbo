@@ -516,7 +516,11 @@ def bullpen_tracking_server(input, output, session, app_state):
 
     _open_id = reactive.calc(_open_bullpen_id)
     _log = bullpen_log_display.register_bullpen_log(input, output, session, app_state, _open_id,
-                                                    on_change=lambda: _log_tick.set(_log_tick() + 1))
+                                                    on_change=lambda: _log_tick.set(_log_tick() + 1), on_finish=lambda bid: _show_report(bid))
+
+    def _show_report(bullpen_id):
+        app_state.deep_link_bullpen_id.set(bullpen_id)
+        ui.update_navs("main_nav", selected="Bullpen Dashboard", session=session.root_scope())
 
     def _marked_target(_input):
         bullpen_id = _open_id()

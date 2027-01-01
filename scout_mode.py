@@ -51,6 +51,7 @@ SCOUT_PAGES = [
 
 # Columns blanked on every model that has them (free text can name people).
 BLANK_COLUMNS = {
+    "went_well", "next_focus",   # coach notes on a bullpen report
     "notes", "overall_notes", "completed_notes", "note", "note_text", "injury_note", "plan_text",
     "video_url", "photo_url", "email", "hometown", "previous_school", "original_filename",
     "rapsodo_session_name",

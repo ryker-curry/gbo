@@ -133,12 +133,22 @@ def test_summary_and_trend(db):
     for score, velo, miss in ((2, 88, None), (2, 90, None), (1, 89, ("Low", None)), (0, None, ("Low", None))):
         add(db, score=score, velo=velo, miss=miss)
     a = blog.summary(db.query(m.CommandPitch).all())["all"]
-    assert (a["hits"], a["scored"], a["hit_pct"], a["spot"]) == (2, 4, None, None)     # under 5 shows a dash
+    assert (a["hits"], a["scored"], a["hit_pct"], a["exec_score"]) == (2, 4, None, None)     # under 5 shows a dash
     assert a["velo"] == 89 and a["velo_max"] == 90 and a["miss"] == "Low (2 of 2)"
     add(db, score=2, velo=91)
     a = blog.summary(db.query(m.CommandPitch).all())["all"]
-    assert a["hit_pct"] == 60 and a["spot"] == 1.4
+    assert a["hit_pct"] == 60 and (a["points"], a["possible"], a["exec_score"]) == (7, 10, 70)
     rows = hub.sessions(db, 1)
-    assert rows[0]["hit"] == 60 and rows[0]["spot"] == 1.4 and rows[0]["miss"] is None and rows[0]["velo_source"] == "Radar"
-    assert hub.progress_points(rows, "4-Seam Fastball", "spot") == [(DAY, 1.4, 5, None)]
-    assert hub.progress_options(rows) == {"4-Seam Fastball": ["velo", "velo_max", "hit", "spot"]}
+    assert rows[0]["hit"] == 60 and rows[0]["exec_score"] == 70 and rows[0]["miss"] is None and rows[0]["velo_source"] == "Radar"
+    assert hub.progress_points(rows, "4-Seam Fastball", "exec_score") == [(DAY, 70.0, 5, None)]
+    assert hub.progress_options(rows) == {"4-Seam Fastball": ["velo", "velo_max", "hit", "exec_score"]}
+
+
+def test_execution_score_gives_half_credit():
+    def score(*scores):
+        return blog.spot_stats([NS(spot_score=x) for x in scores])
+    full = score(*[2] * 10, *[1] * 10, *[0] * 5)
+    assert (full["points"], full["possible"], full["exec_score"], full["hit_pct"]) == (30, 50, 60, 40)
+    assert score(*[2] * 10, *[1] * 10, *[0] * 5, None, None) == full      # unscored pitches don't count against him
+    assert score(*[2] * 5)["exec_score"] == 100 and score(*[1] * 5)["exec_score"] == 50 and score(*[0] * 5)["exec_score"] == 0
+    assert score(2, 2, 2, 2)["exec_score"] is None

@@ -14,6 +14,7 @@ import re
 from sqlalchemy.orm import joinedload
 
 from models import BullpenPitch, BullpenSession, BullpenType, CommandPitch, Video
+from services.bullpen_log import call_code, result_text
 
 
 KINDS = ("session", "clip", "pitch")
@@ -74,12 +75,15 @@ def clip_info(v, logged=None, tracked=None):
             detail.append(f"logged as {logged.pitch_type.type_name}")
         if logged.target_zone is not None:
             detail.append("intended: bury" if logged.target_zone == 0 else f"intended zone {logged.target_zone}")
+    chart = None   # the pitch's call and result, for showing beside the video
     said = ["Logged pitch: " + ", ".join(detail)] if detail else []
     detail = []
     # A clip labeled one pitch and tracked as another isn't the same pitch, so show no numbers.
     if tracked is not None and tracked.pitch_type and tracked.pitch_type.type_name != kind:
         said.append(f"Pitch #{v.pitch_number} was tracked as a {tracked.pitch_type.type_name}, so check this clip's label")
     elif tracked is not None:
+        chart = {"call": call_code(tracked), "score": tracked.spot_score, "result": result_text(tracked), "miss": tracked.miss_direction,
+                 "velo": float(tracked.velocity) if tracked.velocity is not None else None}
         if tracked.velocity is not None:
             detail.append(f"{float(tracked.velocity):.1f} mph")
         if tracked.miss_distance is not None:
@@ -89,7 +93,7 @@ def clip_info(v, logged=None, tracked=None):
             detail.append(("not close", "close", "hit the spot")[tracked.spot_score] + (f" ({tracked.miss_direction})" if tracked.miss_direction else ""))
     if detail:
         said.append("Tracked: " + ", ".join(detail))
-    return {"label": label, "pitch_type": kind, "detail": ". ".join(said) or None}
+    return {"label": label, "pitch_type": kind, "detail": ". ".join(said) or None, "chart": chart, "pitch_number": v.pitch_number}
 
 
 def clip_order(v):
@@ -181,7 +185,7 @@ def video_by_date(db, player_id):
         if key in seen:
             continue
         seen.add(key)
-        by_date.setdefault(day, []).append({"video_id": None, "pitch_id": None, "starred": False,
+        by_date.setdefault(day, []).append({"video_id": None, "pitch_id": None, "starred": False, "chart": None, "pitch_number": None,
                                              "session_type": _type_name(sessions.get(bullpen_id)), **info, "url": url, "bullpen_id": bullpen_id, "kind": KINDS[kind]})
     dated = sorted((d for d in by_date if d is not None), reverse=True)
     return [(d, by_date[d]) for d in dated + ([None] if None in by_date else [])]

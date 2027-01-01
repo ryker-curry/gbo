@@ -23,7 +23,7 @@ import strike_zone
 import ui_helpers
 from database import get_session
 from models import BullpenSession, CommandPitch
-from services import bullpen_log as blog
+from services import bullpen_log as blog, bullpen_report
 
 # theme.py turns any block with several inputs into a 2-column grid; this form
 # sets its own layout so the grid and score buttons get the full width.
@@ -50,22 +50,22 @@ def _fmt(v, dp=1, unit=""):
 
 
 def summary_ui(pitches, title="Session summary"):
-    """Hit spot %, spot score and velo, overall and by pitch type. None with no pitches."""
+    """Execution score, hit spot % and velo, overall and by pitch type. None with no pitches."""
     if not pitches:
         return None
     s = blog.summary(pitches)
     a = s["all"]
     tiles = [{"label": "Pitches", "value": str(a["n"])}]
     if a["scored"]:
-        tiles += [{"label": "Hit spot", "value": f"{a['hits']} of {a['scored']}" + (f" ({a['hit_pct']:.0f}%)" if a["hit_pct"] is not None else "")},
-                  {"label": "Spot score (0-2)", "value": _fmt(a["spot"], 2)}]
+        tiles += [{"label": "Execution score", "value": f"{a['points']} of {a['possible']}" + (f" ({a['exec_score']:.0f}%)" if a["exec_score"] is not None else "")},
+                  {"label": "Hit spot", "value": f"{a['hits']} of {a['scored']}" + (f" ({a['hit_pct']:.0f}%)" if a["hit_pct"] is not None else "")}]
     if a["velo_n"]:
         tiles.append({"label": "Top velo", "value": _fmt(a["velo_max"], 1, " mph")})
     rows = []
     for name, r in s["types"]:
         row = {"Pitch": name, "Pitches": r["n"]}
         if a["scored"]:
-            row |= {"Hit spot %": _fmt(r["hit_pct"], 0, "%"), "Spot score": _fmt(r["spot"], 2),
+            row |= {"Execution score": _fmt(r["exec_score"], 0, "%"), "Hit spot %": _fmt(r["hit_pct"], 0, "%"),
                     "Hit / close / not close": f"{r['hits']} / {r['close']} / {r['off']}" if r["scored"] else "—"}
         if a["velo_n"]:
             row |= {"Avg velo": _fmt(r["velo"]), "Top velo": _fmt(r["velo_max"])}
@@ -76,7 +76,7 @@ def summary_ui(pitches, title="Session summary"):
         ui.h5(title, class_="gbo-section-title"),
         ui_helpers.render_kpi_cards(tiles),
         ui.div(ui_helpers.render_dict_table(rows), class_="mt-3"),
-        ui.p(f"Hit spot % and spot score need {blog.MIN_RATE} scored pitches.", class_="text-muted small") if a["scored"] else None,
+        ui.p(f"Execution score: 2 points for hit spot, 1 for close, out of 2 per scored pitch. Both percentages need {blog.MIN_RATE} scored pitches.", class_="text-muted small") if a["scored"] else None,
     )
 
 
@@ -100,10 +100,11 @@ def _numeric(tag, mode="decimal"):
     return tag
 
 
-def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_own_player_id=lambda: None, on_change=lambda: None):
+def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_own_player_id=lambda: None, on_change=lambda: None, on_finish=None):
     """get_bullpen_id(): the open bullpen, already checked against who this user
     may see, or None. get_own_player_id(): his player id when a pitcher is
-    logging, else None. on_change(): called after every save, edit or delete."""
+    logging, else None. on_change(): called after every save, edit or delete.
+    on_finish(bullpen_id): show the report, after "Finish bullpen" is pressed."""
     _tick = reactive.Value(0)
     _score = reactive.Value(None)
     _miss = reactive.Value((None, None))
@@ -531,6 +532,22 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
     @render.ui
     def bl_summary():
         found = summary_ui(_pitches())
-        return ui.div(ui.hr(), found) if found is not None else None
+        if found is None:
+            return None
+        done = ui.input_action_button("bl_finish", "Finish bullpen and open the report", class_="btn-primary mt-3") if on_finish and _info() else None
+        return ui.div(ui.hr(), found, done)
+
+    @reactive.effect
+    @reactive.event(input.bl_finish)
+    def _finish():
+        db = get_session()
+        try:
+            b, ok = _open(db)
+            if not ok or not bullpen_report.finish(db, b.bullpen_id, app_state.user_id()):
+                return _stop("Log at least one pitch first.")
+            bullpen_id = b.bullpen_id
+        finally:
+            db.close()
+        on_finish(bullpen_id)
 
     return {"entry": ui.output_ui("bl_entry"), "log": ui.output_ui("bl_log"), "summary": ui.output_ui("bl_summary"), "pitches": _pitches}

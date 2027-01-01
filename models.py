@@ -717,6 +717,21 @@ class BullpenFeedback(Base):
     video = relationship("Video")
 
 
+class BullpenReport(Base):
+    """Whether a bullpen's report is finished (the pitcher can open it), and the
+    coach's notes on it. The pitcher reads both notes. Numbers are worked out
+    live in services/bullpen_report.py."""
+    __tablename__ = "bullpen_reports"
+
+    bullpen_id = Column(Integer, ForeignKey("bullpen_sessions.bullpen_id", ondelete="CASCADE"), primary_key=True)
+    finished_at = Column(DateTime, nullable=True)
+    finished_by_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    went_well = Column(Text, nullable=True)
+    next_focus = Column(Text, nullable=True)
+    notes_by_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class DriveVideoFile(Base):
     """One Google Drive video GBO has dealt with. status: imported /
     needs_review (no clear pitcher or date in the name) / ignored. Written by

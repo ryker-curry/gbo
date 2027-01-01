@@ -69,6 +69,7 @@ import ui_helpers
 import bullpen_dashboard_display
 import command_dashboard_display
 import bullpen_hub_display
+from services import bullpen_report
 from services.bullpen_video import player_ids_with_video, session_ids_with_video, video_by_date
 from video_helpers import render_clip_list
 
@@ -149,6 +150,7 @@ def bullpen_dashboard_ui():
         ui_helpers.page_header("Bullpen Dashboard"),
         ui.output_ui("access_gate"),
         ui.output_ui("pitcher_picker"),
+        ui.output_ui("team_recent"),
         ui.output_ui("dash_tabs"),
         ui_helpers.page_footer(),
     )
@@ -165,7 +167,9 @@ def bullpen_dashboard_server(input, output, session, app_state):
         if incoming is not None:
             _target_bullpen_id.set(incoming)
             app_state.deep_link_bullpen_id.set(None)
-            ui.update_navs("dash_tab", selected="session")
+            _hub["open_report"](incoming)
+            _hub["refresh"]()
+            ui.update_navs("dash_tab", selected="overview")
 
     @reactive.effect
     @reactive.event(input.open_dashboard_btn)
@@ -177,6 +181,8 @@ def bullpen_dashboard_server(input, output, session, app_state):
     @reactive.event(input.pitcher_select)
     def _pitcher_changed():
         """Another pitcher was picked: close the session that was open."""
+        if not input.pitcher_select():
+            _hub["open_report"](None)   # back to all pitchers closes the report too
         target = _target_bullpen_id()
         if target is not None:
             b = _resolved()["sessions_by_id"].get(target)
@@ -218,6 +224,9 @@ def bullpen_dashboard_server(input, output, session, app_state):
         session/pitcher is targeted) changes -- exactly the same
         invalidation rule Shiny already uses for a render.ui, just
         computed once instead of seven times."""
+        _main_input = session.root_scope().input
+        if "main_nav" in _main_input:
+            _main_input.main_nav()   # a bullpen started on another page shows up on the way back
         db = get_session()
         try:
             allowed_player_ids = _allowed_player_ids(db, app_state)
@@ -286,8 +295,9 @@ def bullpen_dashboard_server(input, output, session, app_state):
             warning = ui.p("That session either doesn't exist, has no tracked data yet, or you don't have access to it.", class_="text-warning")
 
         pitchers_by_id = resolved["players"]
+        everyone = {} if app_state.role_name() == "Player" else {"": "All pitchers"}
         sorted_ids = sorted(pitchers_by_id, key=lambda pid: (pitchers_by_id[pid].last_name, pitchers_by_id[pid].first_name))
-        choices = {str(pid): f"{pitchers_by_id[pid].first_name} {pitchers_by_id[pid].last_name}" for pid in sorted_ids}
+        choices = everyone | {str(pid): f"{pitchers_by_id[pid].first_name} {pitchers_by_id[pid].last_name}" for pid in sorted_ids}
 
         # An open session decides the pitcher (deep links); otherwise keep the current pick.
         with reactive.isolate():
@@ -311,7 +321,55 @@ def bullpen_dashboard_server(input, output, session, app_state):
         player_id = int(input.pitcher_select())
         return player_id if player_id in resolved["allowed_player_ids"] else None
 
-    _hub = bullpen_hub_display.register_bullpen_hub(input, output, session, app_state, _player_id)
+    def _show_details(bullpen_id):
+        _target_bullpen_id.set(bullpen_id)
+        ui.update_navs("dash_tab", selected="session")
+
+    _hub = bullpen_hub_display.register_bullpen_hub(input, output, session, app_state, _player_id, show_details=_show_details)
+
+    # --- Everyone's recent bullpens (Jan 2027), until a pitcher is picked ---
+    @reactive.calc
+    def _team_rows():
+        resolved = _resolved()
+        _hub["tick"]()   # finishing a report updates its row
+        if app_state.role_name() == "Player" or not resolved["allowed_player_ids"]:
+            return []
+        db = get_session()
+        try:
+            return bullpen_report.recent(db, resolved["allowed_player_ids"])
+        finally:
+            db.close()
+
+    @render.ui
+    def team_recent():
+        if not app_state.is_authenticated() or app_state.role_name() not in ALLOWED_STAFF_ROLES or _player_id() is not None:
+            return None
+        rows = _team_rows()
+        if not rows:
+            return None
+        show = {k: any(r[k] is not None for r in rows) for k in ("exec_score", "top")}
+        table = []
+        for r in rows:
+            row = {"Date": ui.span(r["date"].strftime("%b %-d, %Y"), class_="text-nowrap"), "Pitcher": ui.tags.button(r["pitcher"], type="button", class_="btn btn-link btn-sm p-0 text-nowrap", onclick=(
+                f"Shiny.setInputValue('{session.ns('team_open')}', {r['bullpen_id']}, {{priority: 'event'}})")), "Type": r["type"], "Pitches": str(r["pitches"]) if r["pitches"] else "Not charted"}
+            if show["exec_score"]:
+                row["Execution score"] = f"{r['exec_score']:.0f}%" if r["exec_score"] is not None else "—"
+                row["Hit spot %"] = f"{r['hit']:.0f}%" if r["hit"] is not None else "—"
+            if show["top"]:
+                row["Top velo"] = f"{r['top']:.1f}" if r["top"] is not None else "—"
+            row["Clips"] = str(r["clips"]) if r["clips"] else "—"
+            row["Report"] = "Finished" if r["finished"] else ("Not finished" if r["charted"] else "—")
+            table.append(row)
+        return ui_helpers.card(ui_helpers.render_dict_table(table), ui.p("Tap a pitcher to open that bullpen's report.", class_="text-muted small mb-0"),
+                               title="Recent bullpens, all pitchers", class_="mt-3")
+
+    @reactive.effect
+    @reactive.event(input.team_open)
+    def _open_from_team():
+        row = next((r for r in _team_rows() if r["bullpen_id"] == int(input.team_open())), None)
+        if row is not None:
+            _hub["open_report"](row["bullpen_id"])
+            ui.update_select("pitcher_select", selected=str(row["player_id"]))
     _ready = reactive.Value(False)
 
     @reactive.effect
@@ -324,18 +382,16 @@ def bullpen_dashboard_server(input, output, session, app_state):
         pitcher keeps you on the same tab."""
         if not _ready():
             return None
-        with reactive.isolate():
-            start = "session" if _target_bullpen_id() is not None else "overview"
         return ui.navset_tab(
             ui.nav_panel("Overview", ui.div(_hub["overview"], class_="mt-3"), value="overview"),
             ui.nav_panel("Video", ui.div(_hub["video"], class_="mt-3"), value="video"),
             ui.nav_panel("Compare", ui.div(_hub["compare"], class_="mt-3"), value="compare"),
             ui.nav_panel("Progress", ui.div(_hub["progress"], class_="mt-3"), value="progress"),
-            ui.nav_panel("Session details", ui.div(
+            ui.nav_panel("Rapsodo and charts", ui.div(
                 ui.output_ui("session_picker"), ui.output_ui("dashboard_header"),
                 ui.output_ui("dash_overall_controls_slot"), ui.output_ui("dash_session_controls_slot"),
                 ui.output_ui("dash_command_controls_slot"), ui.output_ui("bullpen_video"), class_="mt-3"), value="session"),
-            id="dash_tab", selected=start,
+            id="dash_tab", selected="overview",
         )
 
     @render.ui
@@ -349,6 +405,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
         if resolved["target_bullpen_id"] is not None or not resolved["sessions_by_id"]:
             return None
         req("pitcher_select" in input)
+        req(input.pitcher_select())   # blank = all pitchers
         target_player_id = int(input.pitcher_select())
 
         pitcher_sessions_by_id = {
@@ -397,6 +454,7 @@ def bullpen_dashboard_server(input, output, session, app_state):
             target_player_id = resolved["sessions_by_id"][resolved["target_bullpen_id"]].player_id
         else:
             req("pitcher_select" in input)
+            req(input.pitcher_select())
             target_player_id = int(input.pitcher_select())
         db = get_session()
         try:

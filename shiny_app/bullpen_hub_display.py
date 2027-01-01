@@ -6,7 +6,8 @@ tunnel overlay).
 register_bullpen_hub(input, output, session, app_state, get_player_id) is
 called once from a page's @module.server and returns {"overview", "video",
 "compare", "progress"}: fragments to place in that page's tabs, plus
-"refresh", which reloads them.
+"refresh", which reloads them, and "open_report", which opens one bullpen's
+report on Overview. "tick" changes on every save.
 get_player_id() returns the pitcher to show -- already checked against what
 this user may see -- or None.
 
@@ -19,14 +20,17 @@ from zoneinfo import ZoneInfo
 
 from shiny import reactive, render, req, ui
 
+import bullpen_report_display
 import scout_mode
 import ui_helpers
+from pitch_type_config import get_pitch_color
 from database import get_session
-from services import bullpen_hub as hub
+from models import Player
+from services import bullpen_hub as hub, bullpen_report
 from services.drive_clip_links import clip_link, signing_key
 from video_helpers import drive_file_id, render_video_clip
 from video_overlay import overlay_ui
-from visualizations import progress_chart
+from visualizations import multi_line_chart, progress_chart
 
 CENTRAL = ZoneInfo("America/Chicago")
 
@@ -65,12 +69,38 @@ def clip_choices(clips):
     return out
 
 
-def filter_clips(clips, pitch_type="", session_type="", starred=False):
-    return [c for c in clips if (not pitch_type or c["pitch_type"] == pitch_type)
+def pen_key(clip):
+    """Which bullpen a clip belongs to: its session, or its date if it has none."""
+    return f"b{clip['bullpen_id']}" if clip["bullpen_id"] else f"d{clip['date'] or ''}"
+
+
+def pen_choices(clips):
+    """{key: "Jan 1, 2027 · Standard Bullpen (25)"}, newest first."""
+    out, count = {}, {}
+    for c in clips:
+        k = pen_key(c)
+        count[k] = count.get(k, 0) + 1
+        out.setdefault(k, _day(c["date"]) + (f" · {c['session_type']}" if c["session_type"] else ""))
+    return {k: f"{label} ({count[k]})" for k, label in out.items()}
+
+
+RESULTS = {"2": "Hit spot", "1": "Close", "0": "Not close", "miss": "Every miss (0 or 1)"}
+
+
+def _has_result(clip, result):
+    score = (clip.get("chart") or {}).get("score")
+    return score is not None and (score < 2 if result == "miss" else str(score) == result)
+
+
+def filter_clips(clips, pitch_type="", session_type="", starred=False, pen="", result=""):
+    return [c for c in clips if (not pitch_type or c["pitch_type"] == pitch_type) and (not pen or pen_key(c) == pen) and (not result or _has_result(c, result))
             and (not session_type or c["session_type"] == session_type) and (not starred or c["starred"])]
 
 
-def register_bullpen_hub(input, output, session, app_state, get_player_id):
+def register_bullpen_hub(input, output, session, app_state, get_player_id, show_details=None):
+    """show_details(bullpen_id): opens the page's Rapsodo tab, if it has one."""
+    _report_id = reactive.Value(None)   # the bullpen whose report is open on Overview
+
     _tick = reactive.Value(0)
 
     def _bump():
@@ -113,6 +143,50 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
         finally:
             db.close()
 
+    # ---------------------------------------------------------------- Report
+    @reactive.calc
+    def _report():
+        d, bid = _data(), _report_id()
+        if d is None or bid is None:
+            return None
+        db = get_session()
+        try:
+            return bullpen_report.build(db, d["player_id"], bid, d["clips"], d["sessions"])
+        finally:
+            db.close()
+
+    @reactive.effect
+    def _drop_other_pitchers_report():
+        d, bid = _data(), _report_id()
+        if d is not None and bid is not None and bid not in {s["bullpen_id"] for s in d["sessions"]}:
+            _report_id.set(None)
+
+    _report_ui = bullpen_report_display.register_bullpen_report(
+        input, output, session, app_state, _report,
+        can_note=lambda: app_state.role_name() != "Player" and bool((_data() or {}).get("can_write")),
+        get_own_player_id=lambda: get_player_id() if app_state.role_name() == "Player" else None,
+        close=lambda: _report_id.set(None), changed=_bump, show_details=show_details)
+
+    @reactive.effect
+    @reactive.event(input.hub_open)
+    def _open_row():
+        _report_id.set(int(input.hub_open()))
+
+    @reactive.calc
+    def _showing_report():
+        d, bid = _data(), _report_id()
+        return d is not None and bid is not None and bid in {s["bullpen_id"] for s in d["sessions"]}
+
+    _view = reactive.Value("list")
+
+    @reactive.effect
+    def _sync_view():
+        _set_if_changed(_view, "report" if _showing_report() else "list")
+
+    @render.ui
+    def hub_home():
+        return _report_ui if _view() == "report" else ui.output_ui("hub_overview")
+
     def _note_card(n, d, show_about=False):
         when = n["at"].replace(tzinfo=timezone.utc).astimezone(CENTRAL).strftime("%b %-d") if n["at"] else ""
         mine = n["author_user_id"] is not None and n["author_user_id"] == app_state.user_id()
@@ -154,8 +228,8 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             if last["miss"] is not None:
                 tiles.append({"label": "Average miss", "value": _fmt(last["miss"], "in")})
             if last["hit"] is not None:
+                tiles.append({"label": "Execution score", "value": _fmt(last["exec_score"], "%", 0)})
                 tiles.append({"label": "Hit spot", "value": _fmt(last["hit"], "%", 0)})
-                tiles.append({"label": "Spot score (0-2)", "value": _fmt(last["spot"], "", 2)})
             cards.append(ui.p(ui.strong(f"Last bullpen: {last['type']}"), class_="mb-2"))
             cards.append(ui_helpers.render_kpi_cards(tiles))
             if last["focus"]:
@@ -166,7 +240,8 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             show = {k: any(r[k] for r in rows) for k in ("pitches", "clips", "fb_velo", "miss", "scored")}
             table = []
             for r in rows:
-                row = {"Date": _day(r["date"]), "Type": r["type"]}
+                row = {"Date": ui.tags.button(_day(r["date"]), type="button", class_="btn btn-link btn-sm p-0 text-nowrap", onclick=(
+                    f"Shiny.setInputValue('{session.ns('hub_open')}', {r['bullpen_id']}, {{priority: 'event'}})")), "Type": r["type"]}
                 if show["pitches"]:
                     row["Pitches"] = str(r["pitches"]) if r["pitches"] else "Not charted"
                 if show["clips"] and not d["guest"]:
@@ -177,10 +252,10 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
                 if show["miss"]:
                     row["Avg miss (in)"] = _fmt(r["miss"])
                 if show["scored"]:
-                    row["Hit spot %"], row["Spot score"] = _fmt(r["hit"], "%", 0), _fmt(r["spot"], "", 2)
+                    row["Execution score"], row["Hit spot %"] = _fmt(r["exec_score"], "%", 0), _fmt(r["hit"], "%", 0)
                 table.append(row)
             cards.append(ui_helpers.card(ui_helpers.render_dict_table(table),
-                                         ui.p(f"— means it wasn't recorded. Average miss, hit spot % and spot score need at least {hub.MIN_RATE} pitches.", class_="text-muted small mb-0"),
+                                         ui.p(f"Tap a date to open that bullpen's report. — means it wasn't recorded. Average miss, execution score and hit spot % need at least {hub.MIN_RATE} pitches.", class_="text-muted small mb-0"),
                                          title=f"All bullpens ({len(rows)})", class_="mt-3"))
         return ui.div(*cards)
 
@@ -194,11 +269,16 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             return ui_helpers.empty_state("Video is hidden for the guest login." if d["guest"] else "No bullpen video yet. Clips added to the pitcher's folder in the team Drive show up here.")
         types = sorted({c["pitch_type"] for c in d["clips"] if c["pitch_type"]})
         kinds = sorted({c["session_type"] for c in d["clips"] if c["session_type"]})
+        pens = pen_choices(d["clips"])
         parts = []
+        if len(pens) > 1:
+            parts.append(ui.input_select("hub_pen", "Bullpen date", choices={"": "All dates"} | pens, selected=_keep("hub_pen", pens, "")))
         if types:
             parts.append(ui.input_select("hub_type", "Pitch type", choices={"": "All pitches"} | {t: t for t in types}, selected=_keep("hub_type", types, "")))
         if len(kinds) > 1:
             parts.append(ui.input_select("hub_kind", "Bullpen type", choices={"": "All bullpens"} | {k: k for k in kinds}, selected=_keep("hub_kind", kinds, "")))
+        if any((c["chart"] or {}).get("score") is not None for c in d["clips"]):
+            parts.append(ui.input_select("hub_result", "Result", choices={"": "All results"} | RESULTS, selected=_keep("hub_result", RESULTS, "")))
         if any(c["starred"] for c in d["clips"]):
             with reactive.isolate():
                 on = bool(_get("hub_starred", False))
@@ -215,9 +295,11 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             return []
         # A filter only counts while its control is on the page for this pitcher.
         types, kinds = {c["pitch_type"] for c in d["clips"]}, {c["session_type"] for c in d["clips"]}
-        t, k = _get("hub_type"), _get("hub_kind")
+        t, k, pen = _get("hub_type"), _get("hub_kind"), _get("hub_pen")
         starred = bool(_get("hub_starred", False)) and any(c["starred"] for c in d["clips"])
-        return filter_clips(d["clips"], t if t in types else "", k if k in kinds else "", starred)
+        return filter_clips(d["clips"], t if t in types else "", k if k in kinds else "", starred,
+                            pen if pen in {pen_key(c) for c in d["clips"]} else "",
+                            _get("hub_result") if any((c["chart"] or {}).get("score") is not None for c in d["clips"]) else "")
 
     @render.ui
     def hub_clip_picker():
@@ -274,6 +356,26 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
         return render_video_clip(url, height="420") if url else None
 
     @render.ui
+    def hub_chart():
+        """The pitch's call and result, beside the video."""
+        c = _find("hub_clip")
+        ch = c["chart"] if c else None
+        if not ch:
+            return None
+        db = get_session()
+        try:
+            throws = db.query(Player.throws).filter(Player.player_id == get_player_id()).scalar()
+        finally:
+            db.close()
+        facts = [(k, v) for k, v in (("Velo", _fmt(ch["velo"], "mph") if ch["velo"] is not None else None), ("Missed", ch["miss"] if ch["score"] in (0, 1) else None)) if v]
+        return ui_helpers.card(
+            ui.div(ui.tags.b(str(ch["score"]), style="font-size:2rem;line-height:1;"), ui.span(" " + RESULTS[str(ch["score"])]), class_="mb-2") if ch["score"] is not None
+            else (ui.p(ch["result"], class_="mb-2") if ch["result"] else None),
+            bullpen_report_display.call_box(ch["call"], throws) if ch["call"] else ui.p("No call on this pitch.", class_="text-muted small"),
+            *[ui.div(ui.span(k + ": ", class_="text-muted"), v, class_="mt-1") for k, v in facts],
+            title=c["label"], small=True)
+
+    @render.ui
     def hub_clip_info():
         d, c = _data(), _find("hub_clip")
         if d is None or c is None:
@@ -287,7 +389,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
                 or (n["video_id"] is None and n["bullpen_id"] and n["bullpen_id"] == c["bullpen_id"])]
         return ui.div(
             ui.p(ui.strong(about), class_="mb-1 mt-2"),
-            ui.p(c["detail"], class_="text-muted small mb-2") if c["detail"] else None,
+            ui.p(c["detail"], class_="text-muted small mb-2") if c["detail"] and not c["chart"] else None,
             star,
             ui_helpers.card(*([_note_card(n, d, show_about=n["video_id"] is None) for n in mine] or [ui.p("No feedback on this clip yet.", class_="text-muted mb-0")]),
                             title="Feedback", small=True, class_="mt-3"),
@@ -462,6 +564,20 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
                                       choices={"full": "Full bullpens", "all": "Include short box, touch and feel, recovery"})
 
     @render.ui
+    def hub_execution_trend():
+        d = _data()
+        full = _get("hub_prog_scope", "full") != "all"
+        lines = [] if d is None else hub.execution_lines(d["sessions"], full)
+        if not lines:
+            return None
+        series = [(t, "var(--gbo-text)" if t == "All pitches" else get_pitch_color(t), pts) for t, pts in lines]
+        return ui_helpers.card(
+            *[ui.div(ui.HTML(multi_line_chart.render_svg(series, name="Execution score by pitch type", narrow=narrow)), class_=cls)
+              for narrow, cls in ((False, "d-none d-md-block"), (True, "d-md-none"))],
+            ui.p("Points earned out of the most possible: 2 for hit spot, 1 for close. A pitch type needs 5 scored pitches in a bullpen to get a dot.", class_="text-muted small mb-0"),
+            title="Execution score by pitch type (%)", class_="mb-4")
+
+    @render.ui
     def hub_progress_pick():
         d = _data()
         if d is None:
@@ -508,19 +624,22 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             change or ui.p("One bullpen so far. The line starts with the next one.", class_="text-muted"),
             ui_helpers.render_dict_table(table),
             ui.p("Needs at least 5 pitches with both the called spot and where it went. " + ("Smaller is better." if m == "miss" else "Higher is better."), class_="text-muted small mb-0") if m in ("miss", "exec") else None,
-            ui.p("Hit spot % is the share of scored pitches given a 2. " if m == "hit" else "The average of every pitch scored 0, 1 or 2. ", "Needs at least 5 scored pitches. Higher is better.", class_="text-muted small mb-0") if m in ("hit", "spot") else None,
+            ui.p("Hit spot % is the share of scored pitches given a 2. " if m == "hit" else "Points earned out of the most possible: 2 for hit spot, 1 for close. ", "Needs at least 5 scored pitches. Higher is better.", class_="text-muted small mb-0") if m in ("hit", "exec_score") else None,
             title=f"{t}: {label}", class_="mt-3",
         )
 
     return {
-        "overview": ui.output_ui("hub_overview"),
-        "video": ui.div(ui.output_ui("hub_video_filters"), ui.output_ui("hub_clip_picker"), ui.output_ui("hub_player"),
+        "overview": ui.output_ui("hub_home"),
+        "video": ui.div(ui.output_ui("hub_video_filters"), ui.output_ui("hub_clip_picker"),
+                        ui.layout_columns(ui.output_ui("hub_player"), ui.output_ui("hub_chart"), col_widths={"sm": 12, "md": [7, 5]}),
                         ui.output_ui("hub_clip_info"), ui.output_ui("hub_note_form")),
         "compare": ui.div(
             ui.output_ui("hub_compare_type"), ui.output_ui("hub_compare_pickers"),
             ui.layout_columns(ui.output_ui("hub_cmp_left"), ui.output_ui("hub_cmp_right"), col_widths={"sm": 6}),
             ui_helpers.card(ui.output_ui("hub_overlay"), title="Tunnel overlay", class_="mt-4"),
         ),
-        "progress": ui.div(ui.output_ui("hub_progress_scope"), ui.output_ui("hub_progress_pick"), ui.output_ui("hub_progress_chart")),
+        "progress": ui.div(ui.output_ui("hub_progress_scope"), ui.output_ui("hub_execution_trend"), ui.output_ui("hub_progress_pick"), ui.output_ui("hub_progress_chart")),
         "refresh": _bump,
+        "open_report": _report_id.set,
+        "tick": _tick,
     }

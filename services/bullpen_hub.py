@@ -24,7 +24,7 @@ AUTO_NOTES = ("Created from Google Drive video.", "Created from bullpen video.")
 METRICS = {   # key: (label, unit, decimals)
     "velo": ("Average velo", "mph", 1), "velo_max": ("Top velo", "mph", 1),
     "miss": ("Average miss", "in", 1), "exec": ("Command Execution %", "%", 0),
-    "hit": ("Hit spot %", "%", 0), "spot": ("Spot score (0-2)", "", 2),
+    "hit": ("Hit spot %", "%", 0), "exec_score": ("Execution score", "%", 0),
     "ivb": ("Induced vertical break", "in", 1), "hb": ("Horizontal break", "in", 1), "spin": ("Spin rate", "rpm", 0),
 }
 
@@ -93,7 +93,7 @@ def sessions(db, player_id, clips=()):
                 "velo": _mean(velos), "velo_max": max(velos) if velos else None,
                 "miss": _mean([_num(p.miss_distance) for p in located]) if enough else None,
                 "exec": command_metrics.session_command_scorecard(located)["execution_pct"] if enough else None,
-                "scored": scored["scored"], "hit": scored["hit_pct"], "spot": scored["spot"],
+                **scored, "hit": scored["hit_pct"],
                 **{f"{k}_n": sum(getattr(p, col) is not None for p in t["rap"]) for k, col in (("ivb", "vb_spin"), ("hb", "hb_spin"), ("spin", "total_spin"))},
                 "ivb": _mean([_num(p.vb_spin) for p in t["rap"]]), "hb": _mean([_num(p.hb_spin) for p in t["rap"]]),
                 "spin": _mean([_num(p.total_spin) for p in t["rap"]]),
@@ -111,7 +111,7 @@ def sessions(db, player_id, clips=()):
             "fb_velo": sum(s["velo"] * s["velo_n"] for s in fb) / fb_n if fb_n else None,
             "fb_max": max((s["velo_max"] for s in fb), default=None),
             "miss": _mean([_num(p.miss_distance) for p in located]) if len(located) >= MIN_RATE else None,
-            "scored": spot_stats(c)["scored"], "hit": spot_stats(c)["hit_pct"], "spot": spot_stats(c)["spot"],
+            **spot_stats(c), "hit": spot_stats(c)["hit_pct"],
             "by_type": summary,
         })
     return out
@@ -126,9 +126,19 @@ def progress_points(session_rows, pitch_type, metric, full_only=True):
             continue
         t = s["by_type"].get(pitch_type)
         if t and t[metric] is not None:
-            n = t["located"] if metric in ("miss", "exec") else t["scored"] if metric in ("hit", "spot") else (t["velo_n"] if metric.startswith("velo") else t[f"{metric}_n"])
+            n = t["located"] if metric in ("miss", "exec") else t["scored"] if metric in ("hit", "exec_score") else (t["velo_n"] if metric.startswith("velo") else t[f"{metric}_n"])
             out.append((s["date"], round(float(t[metric]), METRICS[metric][2]), n, s["velo_source"] if metric.startswith("velo") else None))
     return out
+
+
+def execution_lines(session_rows, full_only=True):
+    """[(pitch type, [(date, execution score)])] oldest first, most-thrown pitch
+    first, with "All pitches" on top."""
+    rows = [s for s in reversed(session_rows) if not (full_only and s["type"] in LIGHT_TYPES)]
+    lines = [("All pitches", [(s["date"], s["exec_score"]) for s in rows if s["exec_score"] is not None])]
+    for t in progress_options(session_rows, full_only):
+        lines.append((t, [(d, v) for d, v, _n, _src in progress_points(session_rows, t, "exec_score", full_only)]))
+    return [(t, pts) for t, pts in lines if pts]
 
 
 def progress_options(session_rows, full_only=True):

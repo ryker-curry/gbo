@@ -114,3 +114,20 @@ def test_mislabeled_clip_shows_no_numbers(db):
     db.commit()
     detail = hub.flat_clips(db, 1)[0]["detail"]
     assert "tracked as a 4-Seam Fastball" in detail and "mph" not in detail
+
+
+def test_filter_clips_to_one_bullpen():
+    import bullpen_hub_display as disp
+    def clip(bid, day, kind="Short Box", pitch="Slider"):
+        return {"bullpen_id": bid, "date": day, "session_type": kind, "pitch_type": pitch, "starred": False}
+    clips = [clip(3, D3), clip(3, D3, pitch="Cutter"), clip(2, D2), clip(5, D2, "Standard Bullpen"), clip(None, D1, None)]
+    assert list(disp.pen_choices(clips)) == ["b3", "b2", "b5", "d2026-09-01"]
+    assert disp.pen_choices(clips)["b3"].endswith("Short Box (2)")
+    assert len(disp.filter_clips(clips, pen="b3")) == 2 and len(disp.filter_clips(clips, "Slider", pen="b3")) == 1
+    assert len(disp.filter_clips(clips, pen="b2")) == 1 and len(disp.filter_clips(clips)) == 5      # two bullpens, one day
+
+
+def test_filter_clips_by_result():
+    import bullpen_hub_display as disp
+    clips = [{"pitch_type": "Slider", "session_type": "x", "starred": False, "chart": c} for c in ({"score": 2}, {"score": 1}, {"score": 0}, {"score": None}, None)]
+    assert [len(disp.filter_clips(clips, result=r)) for r in ("", "2", "1", "0", "miss")] == [5, 1, 1, 1, 2]

@@ -337,7 +337,12 @@ def player_bullpens_server(input, output, session, app_state):
             db.close()
 
     _log = bullpen_log_display.register_bullpen_log(input, output, session, app_state, _log_open_id, get_own_player_id=_my_pitcher_id,
-                                                    on_change=lambda: _unseen.set(True))
+                                                    on_change=lambda: _unseen.set(True), on_finish=lambda bid: _show_report(bid))
+
+    def _show_report(bullpen_id):
+        _unseen.set(True)   # the tab change below reloads Overview
+        _hub["open_report"](bullpen_id)
+        ui.update_navs("my_tab", selected="overview")
 
     @render.ui
     def log_pick_section():

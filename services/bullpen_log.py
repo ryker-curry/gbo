@@ -262,11 +262,15 @@ def _pct(n, of):
 
 
 def spot_stats(pitches):
-    """Hit spot % = pitches scored 2 / pitches scored. Spot score = average 0-2."""
+    """Hit spot % = pitches scored 2 / pitches scored.
+    Execution score = points / most points possible (2 per scored pitch), so a
+    1 earns half credit: 10 twos and 10 ones in 25 pitches is 30 of 50, 60%.
+    Pitches saved without a score are left out of both."""
     scores = [p.spot_score for p in pitches if p.spot_score is not None]
     return {"scored": len(scores), "hits": scores.count(2), "close": scores.count(1), "off": scores.count(0),
             "hit_pct": _pct(scores.count(2), len(scores)),
-            "spot": round(sum(scores) / len(scores), 2) if len(scores) >= MIN_RATE else None}
+            "points": sum(scores), "possible": 2 * len(scores),
+            "exec_score": round(100 * sum(scores) / (2 * len(scores)), 1) if len(scores) >= MIN_RATE else None}
 
 
 def _common_miss(pitches):
