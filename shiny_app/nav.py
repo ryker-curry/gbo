@@ -101,8 +101,6 @@ def build_nav_sections(role_name: str, coach_specialty: Optional[str], is_pitche
                 # out of the sidebar (Aug 31 2026 call -- Ryker doesn't
                 # expect it to see real use yet).
                 NavPage("bullpen_dashboard", "Bullpen Dashboard", "bar-chart"),
-                # Command Tracker: kept in the codebase, removed from the
-                # sidebar (Oct 2026, Ryker).
             ])
 
         # Hitter Tracking: kept in the codebase (MODULE_UI), removed from the

@@ -68,7 +68,7 @@ from datetime import date, timedelta
 
 from shiny import module, ui, render, reactive
 from sqlalchemy import or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from database import get_session
 from analytics import today as today_data
@@ -1364,7 +1364,7 @@ def _general_section(db, players, player_ids, week_ago):
     sections.append(ui.h5("Recent bullpens", class_="gbo-section-title"))
     recent_bullpens = (
         db.query(BullpenSession)
-        .options(joinedload(BullpenSession.player), joinedload(BullpenSession.bullpen_type), joinedload(BullpenSession.pitches))
+        .options(joinedload(BullpenSession.player), joinedload(BullpenSession.bullpen_type), selectinload(BullpenSession.pitches), selectinload(BullpenSession.command_pitches))
         .filter(BullpenSession.player_id.in_(player_ids))
         .order_by(BullpenSession.session_date.desc())
         .limit(8)
@@ -1378,7 +1378,7 @@ def _general_section(db, players, player_ids, week_ago):
                 "Date": b.session_date.strftime("%Y-%m-%d (%a)"),
                 "Pitcher": f"{b.player.first_name} {b.player.last_name}" if b.player else "—",
                 "Type": b.bullpen_type.type_name if b.bullpen_type else "—",
-                "Pitches": len(b.pitches),
+                "Pitches": max(len(b.pitches), len(b.command_pitches)),
             }
             for b in recent_bullpens
         ]))

@@ -24,7 +24,7 @@ player_hitting.py/training_routines.py elsewhere in this migration.
 
 Sept 2026 addition: the inline "Bullpen Dashboard" section's View
 picker now also lists a pitcher's command-tracking-only sessions (no
-Rapsodo data at all -- logged on the separate Command Tracker page
+Rapsodo data at all -- logged by hand
 instead), reusing the new command_dashboard_display.py the same way
 this section already reuses bullpen_dashboard_display.py. Previously a
 pitcher with zero Rapsodo sessions never saw this section at all, even
@@ -34,15 +34,23 @@ docstring for the gating details.
 Dec 2026: the page is tabs now. Overview, Video, Compare and Progress come
 from bullpen_hub_display.py (shared with the Bullpen Dashboard); everything
 described above is the "Sessions" tab.
+
+Jan 2027: "Log a bullpen" lets a pitcher enter his own (bullpen_log_display.py,
+shared with Bullpen Tracking). He can only log in his own bullpens, and not in
+one a coach already charted (services/bullpen_log.can_log).
 """
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from shiny import module, ui, render, reactive, req
 import plotly.graph_objects as go
 from sqlalchemy.orm import joinedload
 
 from database import get_session
-from models import Player, User, BullpenSession, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
-from services.bullpen_video import logged_pitches, video_by_date
+from models import Player, User, BullpenSession, BullpenType, RapsodoPitch, CommandPitch, BullpenPitch, Assessment, AssessmentResult, Video
+from services import bullpen_log
+from services.bullpen_video import logged_pitches, tracked_pitches, video_by_date
 from services.drive_video_service import session_clips
 from video_helpers import render_session_clips, render_video_by_date, render_video_clip
 
@@ -50,6 +58,7 @@ import ui_helpers
 import chart_helpers
 import bullpen_dashboard_display
 import bullpen_hub_display
+import bullpen_log_display
 import command_dashboard_display
 import bullpen_chart_helpers
 from bullpen_chart_helpers import (
@@ -58,6 +67,13 @@ from bullpen_chart_helpers import (
     render_strike_zone_plot as _render_strike_zone_plot,
     render_scatter_with_averages as _render_scatter_with_averages,
 )
+
+LOG_DAYS = 30   # how far back a pitcher can go to log or fix a bullpen
+
+
+def _today():
+    return datetime.now(ZoneInfo("America/Chicago")).date()   # the server runs on UTC
+
 
 # PITCH_TYPE_COLORS / zone-boundary constants and the strike-zone/
 # scatter chart builders: shared with bullpen_tracking.py, see
@@ -223,7 +239,7 @@ def player_bullpens_server(input, output, session, app_state):
 
         Sept 2026: widened from Rapsodo-only to also list
         command-tracking-only sessions (a bullpen never thrown on
-        Rapsodo, logged instead on the separate Command Tracker page)
+        Rapsodo, logged by hand instead)
         -- previously this whole section, and the pitcher, simply never
         appeared here if they had no Rapsodo data at all, even with
         command-tracked bullpens on record. "All Sessions (Combined)"
@@ -253,7 +269,7 @@ def player_bullpens_server(input, output, session, app_state):
             }
             # CommandPitch has no player_id of its own (ownership comes
             # through BullpenSession.player_id, same reason
-            # command_tracker.py queries this way) -- scope by this
+            # bullpen_log.py queries this way) -- scope by this
             # player's own session ids instead of a direct player filter.
             my_session_ids = [b.bullpen_id for b in sessions]
             command_bullpen_ids = {
@@ -276,7 +292,7 @@ def player_bullpens_server(input, output, session, app_state):
                 ui.h5("Bullpen Dashboard", class_="gbo-section-title"),
                 ui.p(
                     "Pick a specific session for its full pitch-type summary, filters, and charts, "
-                    "or its command-tracking scorecard for a Command Tracker session -- "
+                    "or its spot scores and command chart if it was logged by hand -- "
                     "or view every Rapsodo session combined.",
                     class_="text-muted small",
                 ),
@@ -302,12 +318,136 @@ def player_bullpens_server(input, output, session, app_state):
 
     _hub = bullpen_hub_display.register_bullpen_hub(input, output, session, app_state, _my_pitcher_id)
 
+    # --- Log a bullpen (Jan 2027) ---
+    _log_id = reactive.Value(None)
+    _log_sessions = reactive.Value(0)   # the list of bullpens changed
+    _unseen = reactive.Value(False)     # something was logged since the other tabs loaded
+
+    @reactive.calc
+    def _log_open_id():
+        """The bullpen he opened, if it's his and he can log in it."""
+        player_id, bullpen_id = _my_pitcher_id(), _log_id()
+        if player_id is None or bullpen_id is None:
+            return None
+        db = get_session()
+        try:
+            b = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first()
+            return bullpen_id if bullpen_log.can_log(db, b, app_state.user_id(), False, player_id) else None
+        finally:
+            db.close()
+
+    _log = bullpen_log_display.register_bullpen_log(input, output, session, app_state, _log_open_id, get_own_player_id=_my_pitcher_id,
+                                                    on_change=lambda: _unseen.set(True))
+
+    @render.ui
+    def log_pick_section():
+        _log_sessions()
+        player_id = _my_pitcher_id()
+        if player_id is None:
+            return None
+        today = _today()
+        db = get_session()
+        try:
+            mine = bullpen_log.own_open_bullpens(db, player_id, app_state.user_id(), today - timedelta(days=LOG_DAYS))
+            choices = {"": "Start a new bullpen"} | {
+                str(b.bullpen_id): f"{b.session_date.strftime('%b %-d')} · {b.bullpen_type.type_name if b.bullpen_type else 'Bullpen'}" for b in mine}
+            with reactive.isolate():
+                now = str(_log_id() or "")
+            # Today's bullpen may already exist (made by a coach or from video), so open it instead of starting a second one.
+            today_id = next((str(b.bullpen_id) for b in mine if b.session_date == today), "")
+            return ui.input_select("log_pick", "Bullpen", choices=choices, selected=now if now in choices and now else today_id)
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.log_pick)
+    def _pick_log():
+        _log_id.set(int(input.log_pick()) if input.log_pick() else None)
+
+    @render.ui
+    def log_new_form():
+        if _my_pitcher_id() is None or "log_pick" not in input or input.log_pick():
+            return None
+        db = get_session()
+        try:
+            types = db.query(BullpenType).order_by(BullpenType.display_order).all()
+            today = _today()
+            return ui.div(
+                ui.input_select("log_type", "Bullpen type", choices={str(t.bullpen_type_id): t.type_name for t in types}),
+                ui.input_date("log_date", "Date", value=today, min=today - timedelta(days=LOG_DAYS), max=today),
+                ui.input_text("log_focus", "Focus (optional)"),
+                ui.input_action_button("log_start", "Start bullpen", class_="btn-primary"),
+            )
+        finally:
+            db.close()
+
+    @reactive.effect
+    @reactive.event(input.log_start)
+    def _start_log():
+        player_id, day = _my_pitcher_id(), input.log_date()
+        if player_id is None or input.log_pick():
+            return
+        if day is None or not _today() - timedelta(days=LOG_DAYS) <= day <= _today():
+            ui.notification_show(f"Pick a date in the last {LOG_DAYS} days.", type="warning", duration=6)
+            return
+        db = get_session()
+        try:
+            new_id = bullpen_log.start_own_bullpen(db, player_id, app_state.user_id(), int(input.log_type()), day, input.log_focus())
+        finally:
+            db.close()
+        _log_id.set(new_id)
+        _unseen.set(True)
+        _log_sessions.set(_log_sessions() + 1)
+
+    @render.ui
+    def log_remove_section():
+        bullpen_id = _log_open_id()
+        if bullpen_id is None or _log["pitches"]():
+            return None
+        db = get_session()
+        try:
+            b = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first()
+            if not bullpen_log.can_remove_own(db, b, app_state.user_id()):
+                return None
+        finally:
+            db.close()
+        return ui.input_action_button("log_remove", "Remove this empty bullpen", class_="btn-outline-secondary btn-sm mt-3")
+
+    @reactive.effect
+    @reactive.event(input.log_remove)
+    def _remove_log():
+        bullpen_id = _log_open_id()
+        if bullpen_id is None:
+            return
+        db = get_session()
+        try:
+            b = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first()
+            if not bullpen_log.can_remove_own(db, b, app_state.user_id()):
+                return
+            db.delete(b)
+            db.commit()
+        finally:
+            db.close()
+        _log_id.set(None)
+        _unseen.set(True)
+        _log_sessions.set(_log_sessions() + 1)
+
+    @reactive.effect
+    @reactive.event(input.my_tab)
+    def _show_what_was_logged():
+        if input.my_tab() != "log" and _unseen():
+            _unseen.set(False)
+            _hub["refresh"]()
+            _refresh_tick.set(_refresh_tick() + 1)
+
     @render.ui
     def my_tabs():
         if _my_pitcher_id() is None:
             return ui.output_ui("body")   # says why there's nothing to show
         return ui.navset_tab(
             ui.nav_panel("Overview", ui.div(_hub["overview"], class_="mt-3"), value="overview"),
+            ui.nav_panel("Log a bullpen", ui.div(ui.output_ui("log_pick_section"), ui.output_ui("log_new_form"), _log["entry"], _log["summary"],
+                                                 _log["log"], ui.output_ui("log_remove_section"), class_="mt-3"), value="log"),
             ui.nav_panel("Video", ui.div(_hub["video"], class_="mt-3"), value="video"),
             ui.nav_panel("Compare", ui.div(_hub["compare"], class_="mt-3"), value="compare"),
             ui.nav_panel("Progress", ui.div(_hub["progress"], class_="mt-3"), value="progress"),
@@ -390,6 +530,12 @@ def player_bullpens_server(input, output, session, app_state):
 
             clips_by_session = session_clips(db, [b.bullpen_id for b in sessions])
             logged = logged_pitches(db, [b.bullpen_id for b in sessions])
+            tracked = tracked_pitches(db, [b.bullpen_id for b in sessions])
+
+            hand_logged = {}
+            for p in (db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type))
+                      .filter(CommandPitch.bullpen_id.in_([b.bullpen_id for b in sessions])).order_by(CommandPitch.pitch_number)):
+                hand_logged.setdefault(p.bullpen_id, []).append(p)
 
             sections = [ui.output_ui("bp_dashboard_body")]
 
@@ -413,7 +559,7 @@ def player_bullpens_server(input, output, session, app_state):
                 if b.video_url:
                     panel_children.append(ui.p(ui.strong("Session video"), class_="mb-1"))
                     panel_children.append(render_video_clip(b.video_url, height="320"))
-                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []), b.video_url, logged=logged)
+                attached = render_session_clips(clips_by_session.get(b.bullpen_id, []), b.video_url, logged=logged, tracked=tracked)
                 if attached is not None:
                     panel_children.append(attached)
                 session_videos = videos_by_date.get(b.session_date, [])
@@ -429,7 +575,11 @@ def player_bullpens_server(input, output, session, app_state):
                         class_="text-muted small mt-1",
                     ))
 
-                if not b.pitches:
+                panel_children.append(bullpen_log_display.summary_ui(hand_logged.get(b.bullpen_id, []), title="Logged pitches"))
+
+                if not b.pitches and b.bullpen_id in hand_logged:
+                    pass   # the summary just above is this bullpen
+                elif not b.pitches:
                     panel_children.append(ui.p("No pitches recorded for this session.", class_="text-muted small"))
                 else:
                     current = summaries_by_id[b.bullpen_id]
@@ -542,7 +692,7 @@ def player_bullpens_server(input, output, session, app_state):
                         panel_children.append(ui.output_ui(f"video_player_{b.bullpen_id}"))
                         _register_video_player(b.bullpen_id, video_key, video_pitches)
 
-                panels.append(ui.accordion_panel(f"{date_label} — {bp_type_name} ({len(b.pitches)} pitches)", ui.div(*panel_children)))
+                panels.append(ui.accordion_panel(f"{date_label} — {bp_type_name} ({max(len(b.pitches), len(hand_logged.get(b.bullpen_id, [])))} pitches)", ui.div(*panel_children)))
 
             sections.append(ui.accordion(*panels, open=False, id=None))
             if loose_video is not None:

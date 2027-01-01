@@ -81,7 +81,7 @@ from modules import (  # noqa: E402
     running_game, video_timing_review, opponent_pitchers,
     user_management, staff_assignments, hitter_tracking,
     opponent_teams, bullpen_scripts, training_routines, idp, bullpen_tracking,
-    game_tracking, command_tracker, roster, player_profile,
+    game_tracking, roster, player_profile,
     pitcher_meeting_report, weekly_report, advance_scouting, hitter_meeting_report, team_game_report,
     data_health, arm_care, how_to_read, research_project, charter_training, staff_compensation, pitch_cards,
     player_types, exit_report, recovery_board, smartpark_import, arsenal_comparison,
@@ -152,7 +152,6 @@ MODULE_UI = {
     "idp": lambda: idp.idp_ui("idp"),
     "bullpen_tracking": lambda: bullpen_tracking.bullpen_tracking_ui("bullpen_tracking"),
     "game_tracking": lambda: game_tracking.game_tracking_ui("game_tracking"),
-    "command_tracker": lambda: command_tracker.command_tracker_ui("command_tracker"),
     "roster": lambda: roster.roster_ui("roster"),
     "player_profile": lambda: player_profile.player_profile_ui("player_profile"),
 }
@@ -440,7 +439,6 @@ def server(input, output, session):
     idp.idp_server("idp", app_state)
     bullpen_tracking.bullpen_tracking_server("bullpen_tracking", app_state)
     game_tracking.game_tracking_server("game_tracking", app_state)
-    command_tracker.command_tracker_server("command_tracker", app_state)
     roster.roster_server("roster", app_state)
     player_profile.player_profile_server("player_profile", app_state)
 

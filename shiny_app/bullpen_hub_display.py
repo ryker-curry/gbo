@@ -5,7 +5,8 @@ tunnel overlay).
 
 register_bullpen_hub(input, output, session, app_state, get_player_id) is
 called once from a page's @module.server and returns {"overview", "video",
-"compare", "progress"}: fragments to place in that page's tabs.
+"compare", "progress"}: fragments to place in that page's tabs, plus
+"refresh", which reloads them.
 get_player_id() returns the pitcher to show -- already checked against what
 this user may see -- or None.
 
@@ -152,6 +153,9 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
                 tiles.append({"label": "Top fastball", "value": _fmt(last["fb_max"], "mph")})
             if last["miss"] is not None:
                 tiles.append({"label": "Average miss", "value": _fmt(last["miss"], "in")})
+            if last["hit"] is not None:
+                tiles.append({"label": "Hit spot", "value": _fmt(last["hit"], "%", 0)})
+                tiles.append({"label": "Spot score (0-2)", "value": _fmt(last["spot"], "", 2)})
             cards.append(ui.p(ui.strong(f"Last bullpen: {last['type']}"), class_="mb-2"))
             cards.append(ui_helpers.render_kpi_cards(tiles))
             if last["focus"]:
@@ -159,7 +163,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
         if d["notes"]:
             cards.append(ui_helpers.card(*[_note_card(n, d, show_about=True) for n in d["notes"][:5]], title="Latest feedback", class_="mt-3"))
         if rows:
-            show = {k: any(r[k] for r in rows) for k in ("pitches", "clips", "fb_velo", "miss")}
+            show = {k: any(r[k] for r in rows) for k in ("pitches", "clips", "fb_velo", "miss", "scored")}
             table = []
             for r in rows:
                 row = {"Date": _day(r["date"]), "Type": r["type"]}
@@ -172,9 +176,11 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
                     row["Velo from"] = r["velo_source"] or "—"
                 if show["miss"]:
                     row["Avg miss (in)"] = _fmt(r["miss"])
+                if show["scored"]:
+                    row["Hit spot %"], row["Spot score"] = _fmt(r["hit"], "%", 0), _fmt(r["spot"], "", 2)
                 table.append(row)
             cards.append(ui_helpers.card(ui_helpers.render_dict_table(table),
-                                         ui.p(f"— means it wasn't recorded. Average miss needs at least {hub.MIN_RATE} pitches.", class_="text-muted small mb-0"),
+                                         ui.p(f"— means it wasn't recorded. Average miss, hit spot % and spot score need at least {hub.MIN_RATE} pitches.", class_="text-muted small mb-0"),
                                          title=f"All bullpens ({len(rows)})", class_="mt-3"))
         return ui.div(*cards)
 
@@ -462,7 +468,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             return None
         opts, _rows = _prog()
         if not opts:
-            return ui_helpers.empty_state("Nothing to chart yet. Progress fills in once a bullpen has radar velo, called spots and where they went, or Rapsodo data.")
+            return ui_helpers.empty_state("Nothing to chart yet. Progress fills in once a bullpen has radar velo, scored or marked pitches, or Rapsodo data.")
         pick = _keep("hub_prog_type", opts, next(iter(opts)))
         return ui.layout_columns(
             ui.input_select("hub_prog_type", "Pitch type", choices={t: t for t in opts}, selected=pick),
@@ -502,6 +508,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             change or ui.p("One bullpen so far. The line starts with the next one.", class_="text-muted"),
             ui_helpers.render_dict_table(table),
             ui.p("Needs at least 5 pitches with both the called spot and where it went. " + ("Smaller is better." if m == "miss" else "Higher is better."), class_="text-muted small mb-0") if m in ("miss", "exec") else None,
+            ui.p("Hit spot % is the share of scored pitches given a 2. " if m == "hit" else "The average of every pitch scored 0, 1 or 2. ", "Needs at least 5 scored pitches. Higher is better.", class_="text-muted small mb-0") if m in ("hit", "spot") else None,
             title=f"{t}: {label}", class_="mt-3",
         )
 
@@ -515,4 +522,5 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id):
             ui_helpers.card(ui.output_ui("hub_overlay"), title="Tunnel overlay", class_="mt-4"),
         ),
         "progress": ui.div(ui.output_ui("hub_progress_scope"), ui.output_ui("hub_progress_pick"), ui.output_ui("hub_progress_chart")),
+        "refresh": _bump,
     }

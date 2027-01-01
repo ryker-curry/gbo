@@ -1,105 +1,49 @@
 """
-GBO -- Bullpen Tracking module (manual zone-tap workflow).
+GBO -- Bullpen Tracking (staff): log any bullpen, with or without Rapsodo.
 
-Direct port of pages/bullpen_tracking.py -- a real bullpen tracking
-sheet: pick a pitcher, start a session (typed by bullpen type), log each
-pitch live with a tap-friendly 3x3 target-zone grid (catcher's-eye
-view). Per the Rapsodo Bullpen Analytics architecture review, this
-manual-tap workflow is planned for retirement once Rapsodo import is the
-standard path for every tracked bullpen -- kept running as-is here, not
-a target for further feature investment beyond this straight port.
+Jan 2027, Ryker: Command Tracker and this page are one page now. Each pitch
+gets its type, the pitch call (Level-Zone code, same as Game Tracking), velo,
+and either a 0/1/2 spot score with an optional miss direction or the actual
+spot it went to. That part is bullpen_log_display.py, shared with My Bullpens;
+pitches save as CommandPitch rows. Marking the actual spot also brings up the
+command charts (command_dashboard_display.py).
 
-Once a bullpen's Rapsodo CSV is imported separately (Import Rapsodo
-Data), a pitch here can optionally be linked to its matching
-Rapsodo-imported record -- the ACTUAL zone and hit/miss are then
-computed from the real Plate Height/Plate Side coordinates, compared
-against the intended zone called in real time. Logging a pitch only
-records intent; Rapsodo determines what actually happened once linked.
+The older sections below it (planned pitches, pitch video, Rapsodo linking,
+summary, charts) work on BullpenPitch rows: pitches loaded from a bullpen
+script, or logged here before Jan 2027. They only show when a session has some.
 
-Restricted to Administrator/Head Coach/Coach/Sports Scientist/Data
-Analyst, and hidden from Hitting-specialty coaches (mirror image of
-Hitter Tracking's restriction).
+Only Administrator, Head Coach, Coach (not Hitting), Sports Scientist and Data
+Analyst; the last two are read-only.
 
-Query-params-as-navigation, replaced per the migration plan's
-translation table: the original's `st.query_params["bullpen_id"]`
-round-trip (used specifically because Streamlit kept resetting the
-Session dropdown otherwise) becomes a local `_active_bullpen_id`
-reactive.Value, synced from the session picker via a plain (non-evented)
-effect -- same technique hitter_tracking.py's `_active_session_id` and
-bullpen_dashboard.py's `_target_bullpen_id` already establish. "Open
-Rapsodo Bullpen Dashboard for this session" is a real cross-page jump
-though, so THAT one button still uses the shared
-app_state.deep_link_bullpen_id + ui.update_navs("main_nav", ...,
-session=session.root_scope()) pattern rapsodo_import.py established.
-
-Reactive block chain, each block existing only to satisfy the "never
-read an input from the block that defines it" ordering hazard used
-throughout this migration:
-  pitcher_picker -> session_picker (+ a plain _sync_active_bullpen_id
-  effect mirroring session_select into the local reactive.Value) ->
-  pending_assignments_section / new_bullpen_type_picker ->
-  new_bullpen_form (reads the type picker) -> active_session_header ->
-  zone_view_toggle -> record_pitch_section (reads the toggle + the
-  local _target_zone reactive.Value) -> pitch_log_section ->
-  session_summary_section -> charts_section.
-
-The 3x3 + Bury zone grid is a FIXED, known-in-advance set of 10 buttons
-(ids bp_zone_btn_0..9), statically registered at server-setup time --
-same pattern hitter_tracking.py's two grids use. Unlike that page, this
-grid's on-screen LAYOUT (not the underlying zone numbers, which are
-fixed physical locations) flips between Pitcher's view and Catcher's
-view -- `_zone_grid_buttons` takes a `catcher_view` flag and reverses
-each row's left-right order for display only; button ids stay tied to
-the physical zone number either way, so static registration still
-works regardless of which view is selected. "Reset after submit" (pitch
-type back to 4-Seam Fastball, zone back to 5) uses the same
-_bump_refresh() + explicit `_target_zone.set(5)` technique
-hitter_tracking.py's docstring documents, plus `ui.update_select` to
-reset the pitch-type dropdown specifically (a real input widget, not a
-bare reactive.Value, so it needs an explicit client-side update rather
-than just being rebuilt fresh).
-
-Two genuinely unbounded, data-dependent button sets get LAZY
-registration (training_routines.py's per-exercise video-save buttons
-are the canonical example this migration follows):
-  - "Start this bullpen" per pending PlayerAssignment
-    (_registered_assignment_ids / _register_assignment_handler)
-  - "Link" per not-yet-linked BullpenPitch, in the "Link pitches to
-    Rapsodo data" section (_registered_link_ids / _register_link_handler)
-The pitch-video section, by contrast, follows assessments.py's simpler
-"one fixed Save button, read whichever record is currently selected in
-a dropdown" pattern (video_pitch_choice + a single upload/save button
-pair) rather than lazy-per-row, since only one pitch's video is being
-edited at a time here.
-
-Charts (movement plot, release point, strike zone plot, velocity bar)
-are decorative/hover-only in the original (no on_select/click capture),
-so they render as static PNGs via chart_helpers.fig_to_img, same
-technique player_bullpens.py/bullpen_dashboard_display.py already use.
+Per-assignment "Start this bullpen" and per-pitch "Link" buttons are
+registered the first time they're drawn (_registered_*_ids).
 """
 
 from datetime import date, datetime
 
 import plotly.graph_objects as go
 from shiny import module, ui, render, reactive, req
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from database import get_session
 from r2_client import upload_video_to_r2
 from models import (
     PlayerPitchArsenal,
-    Player, StaffPlayerAssignment, BullpenType, BullpenSession, BullpenPitch,
+    Player, StaffPlayerAssignment, BullpenType, BullpenSession, BullpenPitch, CommandPitch,
     PitchType, Assessment, AssessmentCategory, AssessmentResult, PlayerAssignment,
     BullpenScript, RapsodoPitch, RapsodoImport,
 )
 from services.rapsodo_import import delete_rapsodo_import, RapsodoImportError
 from video_helpers import drive_file_id, render_session_clips, render_video_clip, ShinyFileAdapter as _ShinyFileAdapter
-from services.bullpen_video import clip_info, logged_pitches, save_clip_labels
+from services.bullpen_video import clip_info, logged_pitches, tracked_pitches, save_clip_labels
 from services.drive_video_service import session_clips
 
 import ui_helpers
 import chart_helpers
 import bullpen_chart_helpers
+import bullpen_log_display
+import command_dashboard_display
 from bullpen_chart_helpers import (
     PITCH_TYPE_COLORS, ZONE_SIDE_BOUNDS, ZONE_HEIGHT_BOUNDS, BURY_HEIGHT_THRESHOLD,
     FULL_ZONE_SIDE, FULL_ZONE_HEIGHT,
@@ -114,9 +58,6 @@ PITCH_VIDEO_SUBFOLDER = "pitch-videos/"
 
 # PITCH_TYPE_COLORS / zone-boundary constants: shared with player_bullpens.py,
 # see bullpen_chart_helpers.py.
-
-ZONE_GRID_LAYOUT = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
-
 
 def get_zone_labels(throws):
     if throws == "R":
@@ -152,22 +93,6 @@ def compute_actual_zone(plate_side_ft, plate_height_ft):
     return row * 3 + col + 1
 
 
-def _zone_grid_buttons(current_zone, catcher_view):
-    rows = []
-    for row in ZONE_GRID_LAYOUT:
-        display_row = row if catcher_view else list(reversed(row))
-        cells = []
-        for zone in display_row:
-            is_selected = current_zone == zone
-            label = f"● {zone}" if is_selected else str(zone)
-            cells.append(ui.input_action_button(f"bp_zone_btn_{zone}", label, class_="w-100"))
-        rows.append(ui.layout_columns(*cells))
-    bury_selected = current_zone == 0
-    bury_label = "● Bury (in the dirt)" if bury_selected else "Bury (in the dirt)"
-    rows.append(ui.input_action_button("bp_zone_btn_0", bury_label, class_="w-100 mt-1"))
-    return ui.div(*rows)
-
-
 def _upload_pitch_video(file_info: dict, identifier: str):
     try:
         return upload_video_to_r2(_ShinyFileAdapter(file_info), identifier, bucket_subfolder=PITCH_VIDEO_SUBFOLDER)
@@ -191,9 +116,9 @@ def bullpen_tracking_ui():
         ui.output_ui("new_bullpen_type_picker"),
         ui.output_ui("new_bullpen_form"),
         ui.output_ui("active_session_header"),
+        ui.output_ui("log_section"),
+        ui.output_ui("complete_assignment_section"),
         ui.output_ui("clip_labels"),
-        ui.output_ui("zone_view_toggle"),
-        ui.output_ui("record_pitch_section"),
         ui.output_ui("pitch_log_section"),
         ui.output_ui("pitch_video_section"),
         ui.output_ui("link_to_rapsodo_section"),
@@ -207,7 +132,7 @@ def bullpen_tracking_ui():
 def bullpen_tracking_server(input, output, session, app_state):
     _refresh_tick = reactive.Value(0)
     _active_bullpen_id = reactive.Value(None)
-    _target_zone = reactive.Value(None)  # None = no location picked -- Command Tracker already owns precise intended-location entry, so this defaults to "not tracked" instead of a misleading zone 5 (Aug 2026, per Ryker)
+    _log_tick = reactive.Value(0)   # a pitch was saved, edited or deleted
     _registered_assignment_ids = set()
     _registered_link_ids = set()
 
@@ -232,19 +157,6 @@ def bullpen_tracking_server(input, output, session, app_state):
             ]
             q = q.filter(Player.player_id.in_(assigned_ids))
         return q.order_by(Player.last_name, Player.first_name).all()
-
-    # --- Statically register the 10 zone-grid button handlers once, at
-    # server-setup time -- a fixed, known-in-advance set (unlike the
-    # lazily-registered per-assignment/per-link buttons below). ------
-    def _register_zone_button(zone):
-        @reactive.effect
-        @reactive.event(input[f"bp_zone_btn_{zone}"])
-        def _handler():
-            _target_zone.set(zone)
-        return _handler
-
-    for _zone in range(10):
-        _register_zone_button(_zone)
 
     # -------------------------------------------------------------------
     # Pitcher + session pickers
@@ -276,6 +188,7 @@ def bullpen_tracking_server(input, output, session, app_state):
     @render.ui
     def session_picker():
         _refresh_tick()
+        _log_tick()
         if not _access_ok():
             return None
         req("pitcher_select" in input)
@@ -290,9 +203,12 @@ def bullpen_tracking_server(input, output, session, app_state):
                 .order_by(BullpenSession.session_date.desc())
                 .all()
             )
+            thrown = dict(db.query(CommandPitch.bullpen_id, func.count(CommandPitch.command_pitch_id))
+                          .join(BullpenSession, BullpenSession.bullpen_id == CommandPitch.bullpen_id)
+                          .filter(BullpenSession.player_id == selected_pitcher_id).group_by(CommandPitch.bullpen_id).all())
             choices = {"": "-- Start a new bullpen session --"}
             choices.update({
-                str(b.bullpen_id): f"{b.session_date.strftime('%Y-%m-%d (%a)')} — {b.bullpen_type.type_name if b.bullpen_type else '—'} ({len(b.pitches)} pitches)"
+                str(b.bullpen_id): f"{b.session_date.strftime('%Y-%m-%d (%a)')} — {b.bullpen_type.type_name if b.bullpen_type else '—'} ({max(len(b.pitches), thrown.get(b.bullpen_id, 0))} pitches)"
                 for b in existing_sessions
             })
             active_id = _active_bullpen_id()
@@ -547,7 +463,7 @@ def bullpen_tracking_server(input, output, session, app_state):
                 video_section.append(render_video_clip(active_bullpen.video_url, height="320"))
             if not app_state.can_edit_sessions():   # editors get the clips in clip_labels below
                 video_section.append(render_session_clips(session_clips(db, [bullpen_id]).get(bullpen_id, []), active_bullpen.video_url,
-                                                          logged=logged_pitches(db, [bullpen_id])))
+                                                          logged=logged_pitches(db, [bullpen_id]), tracked=tracked_pitches(db, [bullpen_id])))
             if app_state.can_edit_sessions():
                 video_section.append(ui.p(
                     "Paste a Google Drive share link for this session's full bullpen video. "
@@ -567,26 +483,72 @@ def bullpen_tracking_server(input, output, session, app_state):
             children.append(ui.div(*video_section, class_="mb-2"))
 
             if app_state.can_edit_sessions():
-                pitch_count = len(active_bullpen.pitches)
                 children.append(ui.accordion(
                     ui.accordion_panel(
                         "Delete this session",
-                        ui.p(f"This permanently deletes this bullpen session and all {pitch_count} pitch(es) logged in it, plus any feedback on the whole bullpen. This can't be undone.", class_="text-warning small"),
+                        ui.p("This permanently deletes this bullpen session and every pitch logged in it, plus any feedback on the whole bullpen. This can't be undone.", class_="text-warning small"),
                         ui.input_checkbox("confirm_delete_bullpen", "Yes, I want to permanently delete this session", value=False),
                         ui.input_action_button("delete_bullpen_btn", "Delete session", class_="btn-danger btn-sm"),
                     ),
                     open=False, id=None,
                 ))
 
-                if active_bullpen.source_assignment:
-                    if active_bullpen.source_assignment.completed:
-                        children.append(ui.p("Source assignment already marked completed.", class_="text-muted small"))
-                    elif active_bullpen.pitches:
-                        children.append(ui.input_action_button("complete_source_assignment_btn", "Mark source assignment as completed", class_="btn-primary btn-sm"))
-                    else:
-                        children.append(ui.p("This bullpen came from a prescribed assignment — log at least one pitch to mark it completed.", class_="text-muted small"))
-
             return ui.div(*children)
+        finally:
+            db.close()
+
+    # -------------------------------------------------------------------
+    # Log pitches (shared with My Bullpens), then the command charts when
+    # any pitch has its actual spot marked. Saving a pitch only bumps
+    # _log_tick, so the session video above doesn't restart mid-bullpen.
+    # -------------------------------------------------------------------
+    def _open_bullpen_id():
+        """The open session, if this user may see its pitcher."""
+        bullpen_id = _active_bullpen_id()
+        if bullpen_id is None or not _access_ok():
+            return None
+        db = get_session()
+        try:
+            player_id = db.query(BullpenSession.player_id).filter(BullpenSession.bullpen_id == bullpen_id).scalar()
+            return bullpen_id if player_id in {p.player_id for p in _visible_pitchers(db)} else None
+        finally:
+            db.close()
+
+    _open_id = reactive.calc(_open_bullpen_id)
+    _log = bullpen_log_display.register_bullpen_log(input, output, session, app_state, _open_id,
+                                                    on_change=lambda: _log_tick.set(_log_tick() + 1))
+
+    def _marked_target(_input):
+        bullpen_id = _open_id()
+        if bullpen_id is None or not any(p.miss_distance is not None for p in _log["pitches"]()):
+            return None
+        return {"kind": "session", "bullpen_id": bullpen_id}
+
+    _command_charts = command_dashboard_display.register_command_dashboard(input, output, session, "bt_command", _marked_target, show_summary=False)
+
+    @render.ui
+    def log_section():
+        if _open_id() is None:
+            return None
+        return ui.div(_log["entry"], _log["summary"], _log["log"], _command_charts)
+
+    @render.ui
+    def complete_assignment_section():
+        _refresh_tick()
+        _log_tick()
+        bullpen_id = _open_id()
+        if bullpen_id is None or not app_state.can_edit_sessions():
+            return None
+        db = get_session()
+        try:
+            b = db.query(BullpenSession).options(joinedload(BullpenSession.source_assignment)).filter(BullpenSession.bullpen_id == bullpen_id).first()
+            if b is None or b.source_assignment is None:
+                return None
+            if b.source_assignment.completed:
+                return ui.p("Source assignment already marked completed.", class_="text-muted small")
+            if b.pitches or b.command_pitches:
+                return ui.input_action_button("complete_source_assignment_btn", "Mark source assignment as completed", class_="btn-primary btn-sm")
+            return ui.p("This bullpen came from a prescribed assignment. Log at least one pitch to mark it completed.", class_="text-muted small")
         finally:
             db.close()
 
@@ -615,7 +577,7 @@ def bullpen_tracking_server(input, output, session, app_state):
             _labels_drawn.update({v.video_id: (v.pitch_number, v.pitch_type_id) for v in clips})
             if not clips:
                 return None
-            logged = logged_pitches(db, [bullpen_id])
+            logged, tracked = logged_pitches(db, [bullpen_id]), tracked_pitches(db, [bullpen_id])
             types = db.query(PitchType).order_by(PitchType.pitch_type_id).all()
             his = {a.pitch_type_id for a in db.query(PlayerPitchArsenal).filter(PlayerPitchArsenal.player_id == clips[0].player_id,
                                                                                 PlayerPitchArsenal.active.is_(True))}
@@ -625,7 +587,7 @@ def bullpen_tracking_server(input, output, session, app_state):
             choices["Other pitches" if his else "Pitches"] = {str(t.pitch_type_id): t.type_name for t in types if t.pitch_type_id not in his}
             panels = []
             for v in clips:
-                info = clip_info(v, logged.get((bullpen_id, v.pitch_number)))
+                info = clip_info(v, logged.get((bullpen_id, v.pitch_number)), tracked.get((bullpen_id, v.pitch_number)))
                 panels.append(ui.accordion_panel(
                     info["label"],
                     render_video_clip(v.video_url, height="320"),
@@ -744,113 +706,10 @@ def bullpen_tracking_server(input, output, session, app_state):
             if active_bullpen is None or active_bullpen.source_assignment is None:
                 return
             active_bullpen.source_assignment.completed = True
-            active_bullpen.source_assignment.completed_notes = f"Tracked in Bullpen Tracking — {len(active_bullpen.pitches)} pitches logged."
+            active_bullpen.source_assignment.completed_notes = f"Tracked in Bullpen Tracking — {max(len(active_bullpen.pitches), len(active_bullpen.command_pitches))} pitches logged."
             active_bullpen.source_assignment.completed_at = datetime.utcnow()
             db.commit()
             ui.notification_show("Marked the source assignment as completed.", type="message", duration=8)
-            _bump_refresh()
-        finally:
-            db.close()
-
-    # -------------------------------------------------------------------
-    # Zone-view toggle + record-pitch section
-    # -------------------------------------------------------------------
-
-    @render.ui
-    def zone_view_toggle():
-        _refresh_tick()
-        if not _access_ok() or _active_bullpen_id() is None:
-            return None
-        return ui.input_radio_buttons("bp_zone_view", "Grid perspective", choices=["Pitcher's view", "Catcher's view"], selected="Catcher's view", inline=True)
-
-    @render.ui
-    def record_pitch_section():
-        _refresh_tick()
-        if not _access_ok() or not app_state.can_edit_sessions():
-            return None
-        bullpen_id = _active_bullpen_id()
-        if bullpen_id is None:
-            return None
-        req("bp_zone_view" in input)
-        catcher_view = input.bp_zone_view() == "Catcher's view"
-
-        db = get_session()
-        try:
-            active_bullpen = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first()
-            selected_pitcher = db.query(Player).filter(Player.player_id == active_bullpen.player_id).first()
-            if active_bullpen is None or selected_pitcher is None:
-                return None
-            zone_labels = get_zone_labels(selected_pitcher.throws)
-            pitch_types = db.query(PitchType).order_by(PitchType.pitch_type_id).all()
-
-            category = db.query(AssessmentCategory).filter(AssessmentCategory.category_name == "Pitcher-Specific").first()
-            same_day_pitches = []
-            if category:
-                same_day_pitches = (
-                    db.query(Assessment)
-                    .options(joinedload(Assessment.pitch_type), joinedload(Assessment.results).joinedload(AssessmentResult.test_type))
-                    .filter(Assessment.player_id == active_bullpen.player_id, Assessment.category_id == category.category_id, Assessment.assessment_date == active_bullpen.session_date)
-                    .order_by(Assessment.assessment_id)
-                    .all()
-                )
-
-            link_block = []
-            if same_day_pitches:
-                link_choices = {"": "-- Not linked --"}
-                for a in same_day_pitches:
-                    velo = next((r.value for r in a.results if r.test_type.test_name == "Velocity"), None)
-                    label = f"Pitch #{a.assessment_id}" + (f" — {float(velo):.1f} mph" if velo is not None else "")
-                    link_choices[str(a.assessment_id)] = label
-                link_block = [ui.input_select("bp_pitch_link_choice", "Link to Rapsodo pitch (optional, once imported)", choices=link_choices)]
-            else:
-                link_block = [ui.p("No Rapsodo pitches imported yet for this pitcher on this date -- you can link one later once imported.", class_="text-muted small")]
-
-            return ui.div(
-                ui.h5(f"Pitch #{len(active_bullpen.pitches) + 1}", class_="gbo-section-title"),
-                ui.input_select("bp_pitch_type", "Pitch type", choices=[pt.type_name for pt in pitch_types]),
-                ui.p(f"Intended zone ({input.bp_zone_view().lower()}) -- optional, skip this if you're already calling location in Command Tracker", class_="text-muted small"),
-                _zone_grid_buttons(_target_zone(), catcher_view),
-                ui.p(
-                    f"Selected intended zone: {_target_zone()} ({zone_labels.get(_target_zone(), '—')})"
-                    if _target_zone() is not None else "No location selected -- this pitch will log as a count only.",
-                    class_="text-muted small",
-                ),
-                *link_block,
-                ui.input_text("bp_pitch_notes", "Notes (optional)"),
-                ui.input_action_button("record_pitch_btn", "Record pitch", class_="btn-primary mt-2"),
-            )
-        finally:
-            db.close()
-
-    @reactive.effect
-    @reactive.event(input.record_pitch_btn)
-    def _record_pitch():
-        bullpen_id = _active_bullpen_id()
-        if bullpen_id is None:
-            return
-        db = get_session()
-        try:
-            active_bullpen = db.query(BullpenSession).filter(BullpenSession.bullpen_id == bullpen_id).first()
-            if active_bullpen is None:
-                return
-            pitch_types = db.query(PitchType).order_by(PitchType.pitch_type_id).all()
-            pitch_type_id = next((pt.pitch_type_id for pt in pitch_types if pt.type_name == input.bp_pitch_type()), None)
-            link_raw = input.bp_pitch_link_choice() if "bp_pitch_link_choice" in input else ""
-
-            db.add(BullpenPitch(
-                bullpen_id=bullpen_id,
-                pitch_number=len(active_bullpen.pitches) + 1,
-                pitch_type_id=pitch_type_id,
-                target_zone=_target_zone(),  # None unless a zone was actually clicked -- see reactive.Value(None) above
-                linked_assessment_id=int(link_raw) if link_raw else None,
-                notes=(input.bp_pitch_notes() or "").strip() or None,
-            ))
-            had_zone = _target_zone() is not None
-            db.commit()
-            _target_zone.set(None)
-            ui.update_select("bp_pitch_type", selected="4-Seam Fastball")
-            msg = "Recorded intent" if had_zone else "Recorded pitch"
-            ui.notification_show(f"{msg} for pitch #{len(active_bullpen.pitches) + 1}.", type="message", duration=6)
             _bump_refresh()
         finally:
             db.close()
@@ -888,10 +747,9 @@ def bullpen_tracking_server(input, output, session, app_state):
             selected_pitcher = db.query(Player).filter(Player.player_id == active_bullpen.player_id).first()
             zone_labels = get_zone_labels(selected_pitcher.throws if selected_pitcher else None)
 
-            children = [ui.hr(), ui.h5("Pitch log", class_="gbo-section-title")]
             if not active_bullpen.pitches:
-                children.append(ui_helpers.empty_state("No pitches logged yet for this session."))
-                return ui.div(*children)
+                return None
+            children = [ui.hr(), ui.h5("Planned or Rapsodo-linked pitches", class_="gbo-section-title")]
 
             rows = []
             for p in active_bullpen.pitches:
@@ -1311,12 +1169,7 @@ def bullpen_tracking_server(input, output, session, app_state):
 
             children = [ui.hr(), ui.h5("Charts", class_="gbo-section-title")]
             if has_location:
-                # Match the home plate under this chart to whatever the
-                # "Grid perspective" toggle above is currently set to
-                # (Sept 2026, Ryker), so the two don't disagree about
-                # which way the coach is meant to be looking.
-                zone_view = "pitcher" if ("bp_zone_view" in input and input.bp_zone_view() == "Pitcher's view") else "catcher"
-                children.append(_render_strike_zone_plot("Actual Pitch Locations", movement_data, view=zone_view))
+                children.append(_render_strike_zone_plot("Actual Pitch Locations", movement_data))
                 children.append(ui.p("Where pitches actually crossed the plate -- from real Rapsodo Plate Side/Height, not the called intended zone.", class_="text-muted small"))
             children.append(ui.p("Bold labeled markers are the average per pitch type; smaller dots are individual pitches.", class_="text-muted small"))
             if has_movement:

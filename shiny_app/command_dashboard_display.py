@@ -65,6 +65,7 @@ from analytics import command_metrics
 import command_config
 from visualizations import command_charts
 
+import bullpen_log_display
 import ui_helpers
 
 TEXT_CREAM = "#FFFDE5"
@@ -93,7 +94,8 @@ def _band_legend():
     return "Bands: " + " · ".join(parts) + " from the target."
 
 
-def register_command_dashboard(input, output, session, key_prefix, get_target):
+def register_command_dashboard(input, output, session, key_prefix, get_target, show_summary=True):
+    """show_summary: the 0/1/2 and velo summary (off where the page already shows it)."""
     controls_id = f"{key_prefix}_controls"
     results_id = f"{key_prefix}_results"
     locations_widget_id = f"{key_prefix}_pitch_locations_chart"
@@ -194,11 +196,11 @@ def register_command_dashboard(input, output, session, key_prefix, get_target):
                 f"Command Tracking — {player_name} — {active_bullpen.session_date.strftime('%Y-%m-%d (%a)')} — {type_label}",
                 style=f"color:{TEXT_CREAM};",
             ),
-            ui.p(
+            *([ui.p(
                 "Compares where each pitch was aimed to where it actually landed. A smaller miss means better command.",
                 class_="text-muted small",
             ),
-            ui.p(_band_legend(), class_="text-muted small"),
+            ui.p(_band_legend(), class_="text-muted small")] if any(p.miss_distance is not None for p in pitches) else []),
             ui.layout_columns(
                 ui.input_select(type_filter_key, "Pitch Type", choices=type_options),
                 ui.input_selectize(
@@ -237,9 +239,15 @@ def register_command_dashboard(input, output, session, key_prefix, get_target):
         throws = active_bullpen.player.throws if active_bullpen and active_bullpen.player else None
 
         children = []
+        if show_summary:
+            # A session scored 0/1/2 by eye has no marked spots, so this is all of it.
+            children += [bullpen_log_display.summary_ui(pitches), ui.h6("Every pitch", class_="mt-3"),
+                         *[ui.div(bullpen_log_display.pitch_line(p, show_notes=False), class_="gbo-li") for p in pitches]]
 
         scorecard = command_metrics.session_command_scorecard(pitches)
         if scorecard["located_pitches"] == 0:
+            if show_summary:
+                return ui.div(*children)
             children.append(ui_helpers.empty_state("No pitches have an actual location recorded yet — this fills in once at least one does."))
             return ui.div(*children)
 
@@ -357,7 +365,7 @@ def register_command_dashboard(input, output, session, key_prefix, get_target):
         target, pitches = _filtered()
         if target is None or not pitches:
             return None
-        return command_charts.pitch_locations_chart(pitches)
+        return command_charts.pitch_locations_chart([p for p in pitches if p.miss_distance is not None])
 
     @output(id=chart_widget_id)
     @render_plotly

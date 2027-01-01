@@ -23,7 +23,7 @@ from datetime import datetime, date
 
 from sqlalchemy import (
     Column, Integer, String, Text, Boolean, Date, DateTime,
-    ForeignKey, Numeric, UniqueConstraint, JSON, Float, Time
+    ForeignKey, Numeric, UniqueConstraint, JSON, Float, Time, SmallInteger
 )
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import relationship, deferred
@@ -2100,9 +2100,12 @@ class CommandPitch(Base):
     actual-location match (Phase 3, see rapsodo_conventions.py's existing
     inches->feet conversion) can populate actual_x/z directly.
 
-    intended_x/z are required -- the pitcher/catcher always has *some*
-    target in mind, even a chase pitch well outside the zone, so there's
-    no meaningful "no intended location" state for a tracked pitch.
+    intended_x/z are blank for a pitch thrown with no call (Jan 2027:
+    bullpens logged without Rapsodo, where only velo may be recorded).
+    spot_score is the 0/1/2 score given by eye (services/bullpen_log.py);
+    a pitch has either a spot_score or an actual_x/z, not both. With a
+    spot_score, miss_direction is what the person picked, and the inch
+    columns stay blank.
     actual_x/z are nullable: Phase 1 enters them manually right after
     intended (see the Command Tracker module's fast-entry workflow), but
     the column allows a pitch to be logged with intent only and its
@@ -2138,8 +2141,8 @@ class CommandPitch(Base):
     balls = Column(Integer, nullable=True)  # count context at the time of the pitch, optional in Phase 1
     strikes = Column(Integer, nullable=True)
 
-    intended_x = Column(Numeric(5, 3), nullable=False)  # feet, plate-center-at-0 -- see class docstring for convention
-    intended_z = Column(Numeric(5, 3), nullable=False)  # feet, ground-at-0
+    intended_x = Column(Numeric(5, 3), nullable=True)  # feet, plate-center-at-0 -- see class docstring for convention
+    intended_z = Column(Numeric(5, 3), nullable=True)  # feet, ground-at-0
     actual_x = Column(Numeric(5, 3), nullable=True)
     actual_z = Column(Numeric(5, 3), nullable=True)
 
@@ -2160,6 +2163,9 @@ class CommandPitch(Base):
 
     pitch_result = Column(String(30), nullable=True)  # e.g. "Ball" / "Strike" / "In Play" -- free-standing outcome, deliberately NOT used as a command metric (see architecture doc's Section 38 principle: command is intent-vs-actual location, not strike/ball)
     velocity = Column(Numeric(6, 2), nullable=True)  # mph, optional for manual tracking
+
+    spot_score = Column(SmallInteger, nullable=True)  # 0 not close, 1 close, 2 hit the spot
+    logged_by_user_id = Column(Integer, ForeignKey("users.user_id", ondelete="SET NULL"), nullable=True)
 
     source = Column(String(20), default="manual", nullable=False)  # "manual" (Phase 1) / "rapsodo" / "trackman" / "game_tracking" (Phase 3, reserved)
     external_pitch_id = Column(String(100), nullable=True)  # foreign system's pitch identifier once Phase 3 automated matching exists; NULL for manual entries

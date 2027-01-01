@@ -85,6 +85,8 @@ def clip_info(v, logged=None, tracked=None):
         if tracked.miss_distance is not None:
             miss = float(tracked.miss_distance)
             detail.append("hit the spot" if miss < 0.05 else f"missed the spot by {miss:.1f} in" + (f" ({tracked.miss_direction})" if tracked.miss_direction else ""))
+        elif tracked.spot_score is not None:
+            detail.append(("not close", "close", "hit the spot")[tracked.spot_score] + (f" ({tracked.miss_direction})" if tracked.miss_direction else ""))
     if detail:
         said.append("Tracked: " + ", ".join(detail))
     return {"label": label, "pitch_type": kind, "detail": ". ".join(said) or None}
