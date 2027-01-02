@@ -538,7 +538,7 @@ def player_bullpens_server(input, output, session, app_state):
             tracked = tracked_pitches(db, [b.bullpen_id for b in sessions])
 
             hand_logged = {}
-            for p in (db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type))
+            for p in (db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type), joinedload(CommandPitch.bullpen).joinedload(BullpenSession.player))
                       .filter(CommandPitch.bullpen_id.in_([b.bullpen_id for b in sessions])).order_by(CommandPitch.pitch_number)):
                 hand_logged.setdefault(p.bullpen_id, []).append(p)
 

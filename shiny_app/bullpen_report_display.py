@@ -36,22 +36,6 @@ PRINT_JS = """
 """ % (SHEET_ID, SHEET_ID)
 
 
-def call_box(call, throws, size=30):
-    """Small pitcher's-view grid with the called spot filled in."""
-    cells = []
-    for lv in (4, 3, 2, 1):
-        for z in (5, 4, 3, 2, 1):
-            on = call == f"{lv}{z}"
-            inside = lv > 1 and 1 < z < 5
-            cells.append(ui.div(call if on else "", style=(
-                f"height:{size}px;display:flex;align-items:center;justify-content:center;border-radius:4px;font-weight:700;font-size:.8rem;"
-                f"border:1px solid var({'--gbo-text-muted' if inside else '--gbo-border'});"
-                + ("background:var(--gbo-crimson);color:var(--gbo-text-on-crimson);" if on else ""))))
-    b, a = bullpen_log.side_labels(throws)   # zone 1 is on the right from the mound
-    return ui.div(ui.div(*cells, style="display:grid;grid-template-columns:repeat(5,1fr);gap:3px;"),
-                  ui.div(ui.span(a), ui.span(b), class_="text-muted small d-flex justify-content-between"), style="max-width:220px;")
-
-
 def register_bullpen_report(input, output, session, app_state, get_report, can_note, get_own_player_id, close, changed, show_details=None):
     """can_note(): staff who write coach notes. close(): back to the list.
     changed(): data was saved. show_details(bullpen_id): open the Rapsodo tab, if the page has one."""

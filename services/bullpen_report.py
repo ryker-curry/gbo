@@ -87,7 +87,7 @@ def build(db, player_id, bullpen_id, clips=(), rows=None):
         "date": row["date"], "type": row["type"], "focus": row["focus"], "row": row, "types": types,
         "grid": call_grid(pitches), "compare": _compare(row, before), "charted": len(pitches),
         "before_reports": bool(pitches) and all(p.logged_by_user_id is None for p in pitches),
-        "pitches": [{"n": p.pitch_number, "type": command_metrics.pitch_type_label(p), "call": blog.call_code(p),
+        "pitches": [{"n": p.pitch_number, "type": command_metrics.pitch_type_label(p), "call": blog.full_call(p),
                      "velo": float(p.velocity) if p.velocity is not None else None, "score": p.spot_score,
                      "result": blog.result_text(p), "clip": clip_for.get(p.pitch_number)} for p in pitches],
         "clips": [{"key": c["key"], "url": c["url"]} for c in clips if c["bullpen_id"] == bullpen_id],

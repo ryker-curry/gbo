@@ -19,12 +19,14 @@ CSS = SHEET_CSS + """
 #gbo-bullpen-sheet td{padding:4px}
 #gbo-bullpen-sheet .small{font-size:10px}
 #gbo-bullpen-sheet .sec{margin-bottom:12px}
-.gbo-sheet .calls{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+.gbo-sheet .calls{display:grid;grid-template-columns:34px repeat(5,1fr);gap:3px}
+.gbo-sheet .calls i{font-style:normal;font-size:9.5px;color:var(--muted);text-align:center;line-height:1.15}
+.gbo-sheet .calls .lv{align-self:center}
 .gbo-sheet .calls div{border:1px solid var(--line);border-radius:3px;text-align:center;padding:4px 2px;min-height:46px;color:var(--ink)}
 .gbo-sheet .calls .in{border:1.5px solid #6b747d}
 .gbo-sheet .calls b{display:block;font-size:15px}
 .gbo-sheet .calls span{font-size:9.5px;color:var(--muted)}
-.gbo-sheet .ends{display:flex;justify-content:space-between;color:var(--muted);font-size:8.5px;margin-top:2px}
+.gbo-sheet .ends{padding-left:37px;display:flex;justify-content:space-between;color:var(--muted);font-size:8.5px;margin-top:2px}
 .gbo-sheet .plist{column-count:3;column-gap:14px;font-size:10.5px}
 .gbo-sheet .plist div{break-inside:avoid;border-bottom:1px solid var(--line);padding:2px 0;color:var(--ink)}
 @media screen and (max-width:700px){.gbo-sheet .plist{column-count:1;font-size:12px}}
@@ -77,21 +79,23 @@ def _types(r):
 def _grid(r):
     if not r["grid"]:
         return '<div class="small">Shows up once pitches have a call and a 0, 1 or 2.</div>'
-    out = []
-    for level in (4, 3, 2, 1):
-        for zone in (5, 4, 3, 2, 1):   # from the mound
+    out = ['<i></i>'] + [f"<i>{zone}</i>" for zone in (5, 4, 3, 2, 1)]   # from the mound
+    for level, said in ((4, "Up"), (3, "Middle"), (2, "Knees"), (1, "Dirt")):
+        out.append(f'<i class="lv">{level}<br>{said}</i>')
+        for zone in (5, 4, 3, 2, 1):
             c = r["grid"].get((level, zone))
             inside = ' class="in"' if level > 1 and 1 < zone < 5 else ""
-            tip = _e(call_text(level, zone, r["throws"]))
+            tip = f'{level}{zone}: {_e(call_text(level, zone, r["throws"]))}'
             if c is None:
-                out.append(f'<div{inside} title="{tip}"><span>{level}{zone}</span></div>')
+                out.append(f'<div{inside} title="{tip}"></div>')
                 continue
             share = c["points"] / c["possible"]
             tint = f' style="background:rgba(30,138,76,{0.04 + 0.66 * share ** 1.5:.2f})"' if c["n"] >= TINT_MIN else ""
-            out.append(f'<div{inside}{tint} title="{tip}"><b>{c["points"]}/{c["possible"]}</b><span>{level}{zone} · {c["n"]} pitch{"es" if c["n"] != 1 else ""}</span></div>')
+            out.append(f'<div{inside}{tint} title="{tip}"><b>{c["points"]} of {c["possible"]}</b><span>{c["n"]} pitch{"es" if c["n"] != 1 else ""}</span></div>')
     b, a = side_labels(r["throws"])
     return (f'<div class="calls">{"".join(out)}</div><div class="ends"><span>{a}</span><span>pitcher\'s view</span><span>{b}</span></div>'
-            f'<div class="small">Points out of the most possible for each call. Darker green = better, shaded at {TINT_MIN}+ pitches.</div>')
+            f'<div class="small">Big number = points earned out of the most possible (2 per pitch). Under it = how many pitches were called there. '
+            f'Left number is the level, top number is the zone. Darker green = better, shaded at {TINT_MIN}+ pitches.</div>')
 
 
 def _compare(r):

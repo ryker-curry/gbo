@@ -2118,9 +2118,8 @@ class CommandPitch(Base):
     intended_x/z are blank for a pitch thrown with no call (Jan 2027:
     bullpens logged without Rapsodo, where only velo may be recorded).
     spot_score is the 0/1/2 score given by eye (services/bullpen_log.py);
-    a pitch has either a spot_score or an actual_x/z, not both. With a
-    spot_score, miss_direction is what the person picked, and the inch
-    columns stay blank.
+    a pitch can also have an actual_x/z, marked from the video. With a
+    spot_score, miss_direction is what the person picked, if they picked one.
     actual_x/z are nullable: Phase 1 enters them manually right after
     intended (see the Command Tracker module's fast-entry workflow), but
     the column allows a pitch to be logged with intent only and its

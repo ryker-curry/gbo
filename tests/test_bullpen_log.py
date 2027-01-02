@@ -1,5 +1,6 @@
 """Logging a bullpen by hand (services/bullpen_log.py): in-memory SQLite."""
 import datetime as dt
+import math
 from types import SimpleNamespace as NS
 
 import pytest
@@ -152,3 +153,44 @@ def test_execution_score_gives_half_credit():
     assert score(*[2] * 10, *[1] * 10, *[0] * 5, None, None) == full      # unscored pitches don't count against him
     assert score(*[2] * 5)["exec_score"] == 100 and score(*[1] * 5)["exec_score"] == 50 and score(*[0] * 5)["exec_score"] == 0
     assert score(2, 2, 2, 2)["exec_score"] is None
+
+
+def test_mark_where_it_crossed_keeps_the_score(db):
+    p = add(db, call="24", score=1, miss=("High", "Arm Side"))
+    blog.mark_spot(db, p, (1.5, 1.0))                              # 24 is knees, glove-side third for a righty
+    assert (p.spot_score, blog.miss_of(p)) == (1, "High Arm Side") and float(p.miss_distance) == pytest.approx(math.hypot(1.5 - .708, .5) * 12, abs=.02)
+    blog.mark_spot(db, p, (-0.5, 4.0))                             # the mark now says the same thing as the pick
+    blog.mark_spot(db, p, None)
+    assert (p.spot_score, blog.miss_of(p), p.actual_x, p.miss_distance) == (1, "High Arm Side", None, None)
+    q = add(db, call="24", score=0)                                # no direction picked: it comes from the mark
+    for spot, said in (((-0.5, 4.0), "High Arm Side"), ((1.5, 1.0), "Low Glove Side"), ((0.5, 1.8), None), (None, None)):
+        blog.mark_spot(db, q, spot)
+        assert blog.miss_of(q) == said
+    two = add(db, call="24", score=2)
+    blog.mark_spot(db, two, (0.9, 1.7))
+    assert blog.miss_of(two) is None and blog.spot_stats([p, q, two])["points"] == 3
+    with pytest.raises(blog.LogError):
+        blog.mark_spot(db, add(db, call="", score=None, velo=88), (0, 2))
+
+
+def test_edit_moves_the_direction_with_the_mark(db):
+    p = add(db, call="24", score=1, spot=(-0.5, 4.0))
+    assert blog.miss_of(p) == "High Arm Side" and p.miss_direction is None
+    blog.edit_pitch(db, p, pitch_type="4-Seam Fastball", call="24", score=1, miss=(None, None), spot=(1.5, 1.0))
+    assert blog.miss_of(p) == "Low Glove Side"
+
+
+def test_calls_show_all_three_digits(db):
+    assert [blog.full_call(add(db, call="24", pitch_type=t)) for t in ("4-Seam Fastball", "2-Seam Fastball", "Slider", "Changeup", "Cutter")] == ["214", "214", "234", "244", "254"]
+    assert blog.full_call(add(db, call="", score=None, velo=88)) is None
+
+
+def test_zone_picture_is_from_the_mound():
+    import re
+    from visualizations.pitch_spot import SCALE, X, render_svg
+    svg = render_svg(strike_zone.decode_pitch_code(2, 4), (0.5, 1.8), tap_input="ns-hub_spot", tap_id=7)
+    cx = float(re.search(r'class="crossed" cx="([\d.]+)"', svg)[1])
+    assert cx == pytest.approx((X - 0.5) * SCALE, abs=.1) and cx < X * SCALE     # 1B side (+x) is on the left
+    left = float(re.search(r'class="called" x="([\d.]+)"', svg)[1])
+    assert left == pytest.approx((X - 0.708) * SCALE, abs=.2)                    # 24 is the left column of the zone
+    assert "onclick" not in render_svg((0, 2.5)) and 'class="crossed"' not in render_svg((0, 2.5))

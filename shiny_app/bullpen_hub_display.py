@@ -25,12 +25,12 @@ import scout_mode
 import ui_helpers
 from pitch_type_config import get_pitch_color
 from database import get_session
-from models import Player
-from services import bullpen_hub as hub, bullpen_report
+from models import CommandPitch, Player
+from services import bullpen_hub as hub, bullpen_log, bullpen_report
 from services.drive_clip_links import clip_link, signing_key
 from video_helpers import drive_file_id, render_video_clip
 from video_overlay import overlay_ui
-from visualizations import multi_line_chart, progress_chart
+from visualizations import multi_line_chart, pitch_spot, progress_chart
 
 CENTRAL = ZoneInfo("America/Chicago")
 
@@ -355,9 +355,25 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
         url = _playing()
         return render_video_clip(url, big=True) if url else None
 
+    def _may_mark():
+        """Pitching staff, or the pitcher in a bullpen he charted himself."""
+        c, d = _find("hub_clip"), _data()
+        pid = ((c or {}).get("chart") or {}).get("pitch_id")
+        if pid is None or d is None or not d["can_write"]:
+            return None
+        db = get_session()
+        try:
+            p = db.query(CommandPitch).filter(CommandPitch.command_pitch_id == pid).first()
+            player = app_state.role_name() == "Player"
+            return pid if p is not None and p.bullpen.player_id == d["player_id"] and bullpen_log.can_change(
+                db, p, app_state.user_id(), not player, get_player_id() if player else None) else None
+        finally:
+            db.close()
+
     @render.ui
     def hub_chart():
-        """The pitch's call and result, beside the video."""
+        """What's known about this pitch, beside its video: the score, the call
+        and where it crossed on the zone, and any measured numbers."""
         c = _find("hub_clip")
         ch = c["chart"] if c else None
         if not ch:
@@ -367,13 +383,57 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
             throws = db.query(Player.throws).filter(Player.player_id == get_player_id()).scalar()
         finally:
             db.close()
-        facts = [(k, v) for k, v in (("Velo", _fmt(ch["velo"], "mph") if ch["velo"] is not None else None), ("Missed", ch["miss"] if ch["score"] in (0, 1) else None)) if v]
+        mark = _may_mark() if ch["intended"] else None
+        b, a = bullpen_log.side_labels(throws)
+        key = [ui.span(ui.span(style="display:inline-block;width:12px;height:12px;border:2px dashed var(--gbo-gold);vertical-align:-2px;"), f" Called {ch['call']}")] if ch["call"] else []
+        if ch["actual"]:
+            key.append(ui.span(ui.span(style="display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--gbo-crimson);vertical-align:-1px;"), " Crossed here"))
+        facts = list(ch["data"])
+        if ch["score"] in (0, 1) and ch["miss"]:
+            facts.append(("Missed", ch["miss"]))
+        elif ch["score"] is None and ch["inches"] and ch["miss"]:
+            facts.append(("Missed", ch["miss"]))
+        if ch["inches"] is not None:
+            facts.append(("Distance from the call", f"{ch['inches']:.1f} in"))
+        hint = None
+        if mark:
+            hint = ui.div(ui.span("Tap the zone to move the ball." if ch["marked"] else "Tap the zone to mark where it crossed.", class_="text-muted small"),
+                          ui.tags.button("Clear", type="button", class_="btn btn-link btn-sm p-0 ms-2",
+                                         onclick=f"Shiny.setInputValue('{session.ns('hub_spot_clear')}', {mark}, {{priority: 'event'}})") if ch["marked"] else None)
+        elif not ch["actual"]:
+            hint = ui.p("Where it crossed wasn't recorded.", class_="text-muted small mb-0")
         return ui_helpers.card(
-            ui.div(ui.tags.b(str(ch["score"]), style="font-size:2rem;line-height:1;"), ui.span(" " + RESULTS[str(ch["score"])]), class_="mb-2") if ch["score"] is not None
-            else (ui.p(ch["result"], class_="mb-2") if ch["result"] else None),
-            bullpen_report_display.call_box(ch["call"], throws) if ch["call"] else ui.p("No call on this pitch.", class_="text-muted small"),
-            *[ui.div(ui.span(k + ": ", class_="text-muted"), v, class_="mt-1") for k, v in facts],
+            ui.div(ui.tags.b(str(ch["score"]), style="font-size:2rem;line-height:1;"), ui.span(" " + RESULTS[str(ch["score"])]), class_="mb-2") if ch["score"] is not None else None,
+            ui.HTML(pitch_spot.render_svg(ch["intended"], ch["actual"], tap_input=session.ns("hub_spot") if mark else None, tap_id=mark)) if ch["intended"] or ch["actual"]
+            else ui.p("No call on this pitch.", class_="text-muted small"),
+            ui.div(ui.span(a), ui.span("from the mound"), ui.span(b), class_="text-muted small d-flex justify-content-between", style="max-width:340px;") if ch["intended"] or ch["actual"] else None,
+            ui.div(*key, class_="small d-flex gap-3 mt-1") if key else None, hint,
+            *[ui.div(ui.span(k, class_="text-muted"), ui.tags.b(v), class_="d-flex justify-content-between border-bottom py-1", style="max-width:340px;") for k, v in facts],
             title=c["label"], small=True)
+
+    def _mark(pitch_id, spot):
+        if pitch_id != _may_mark():   # the clip on screen, and one this user may change
+            return
+        db = get_session()
+        try:
+            bullpen_log.mark_spot(db, db.query(CommandPitch).filter(CommandPitch.command_pitch_id == pitch_id).first(), spot)
+        except bullpen_log.LogError as e:
+            ui.notification_show(str(e), type="warning", duration=6)
+            return
+        finally:
+            db.close()
+        _bump()
+
+    @reactive.effect
+    @reactive.event(input.hub_spot)
+    def _tap_spot():
+        t = input.hub_spot()
+        _mark(int(t["id"]), (t["x"], t["z"]))
+
+    @reactive.effect
+    @reactive.event(input.hub_spot_clear)
+    def _clear_spot():
+        _mark(int(input.hub_spot_clear()), None)
 
     @render.ui
     def hub_clip_info():
@@ -389,7 +449,7 @@ def register_bullpen_hub(input, output, session, app_state, get_player_id, show_
                 or (n["video_id"] is None and n["bullpen_id"] and n["bullpen_id"] == c["bullpen_id"])]
         return ui.div(
             ui.p(ui.strong(about), class_="mb-1 mt-2"),
-            ui.p(c["detail"], class_="text-muted small mb-2") if c["detail"] and not c["chart"] else None,
+            ui.p(c["detail"], class_="text-muted small mb-2") if c["detail"] and not c["chart"] else (ui.p(c["warn"], class_="text-warning small mb-2") if c["warn"] else None),
             star,
             ui_helpers.card(*([_note_card(n, d, show_about=n["video_id"] is None) for n in mine] or [ui.p("No feedback on this clip yet.", class_="text-muted mb-0")]),
                             title="Feedback", small=True, class_="mt-3"),

@@ -82,7 +82,7 @@ def summary_ui(pitches, title="Session summary"):
 
 def pitch_line(p, show_notes=True):
     """One pitch as text, for a list."""
-    code = blog.call_code(p)
+    code = blog.full_call(p)
     bits = [f"call {code}" if code else None, f"{float(p.velocity):.1f} mph" if p.velocity is not None else None, blog.result_text(p)]
     return ui.div(
         ui.tags.b(f"#{p.pitch_number} {p.pitch_type.type_name if p.pitch_type else 'Pitch'}"),
@@ -154,7 +154,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
             return []
         db = get_session()
         try:
-            return (db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type)).filter(CommandPitch.bullpen_id == bid)
+            return (db.query(CommandPitch).options(joinedload(CommandPitch.pitch_type), joinedload(CommandPitch.bullpen).joinedload(BullpenSession.player)).filter(CommandPitch.bullpen_id == bid)
                     .order_by(CommandPitch.pitch_number, CommandPitch.command_pitch_id).all())
         finally:
             db.close()
@@ -200,7 +200,8 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
             ui.output_ui("bl_grid"),
             ui.input_radio_buttons("bl_view", None, {"pitcher": "Pitcher's view", "catcher": "Catcher's view"}, inline=True),
             _numeric(ui.input_text("bl_velo", "Velo (mph, optional)", placeholder="88.4")),
-            ui.input_radio_buttons("bl_mode", "Result", {"score": "Score it 0, 1 or 2", "spot": "Mark the actual spot"}, inline=True),
+            ui.output_ui("bl_score_ui"),
+            ui.input_checkbox("bl_mark", "Mark where it crossed the plate", value=False),
             ui.output_ui("bl_result"),
             ui.input_text("bl_notes", "Notes (optional)"),
             ui.div(ui.input_action_button("bl_save", "Save pitch", class_="btn-primary"),
@@ -302,14 +303,14 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
         info = _info()
         if info is None:
             return None
-        if _get("bl_mode", "score") == "spot":
+        if _get("bl_mark", False):
             return ui.div(
                 ui.p(f"Tap where the pitch crossed ({_get('bl_view', 'pitcher')}'s view).", class_="small mb-1"),
                 click_widgets.click_target(output_widget("bl_spot"), "bl_x", "bl_z"),
                 ui.layout_columns(ui.input_numeric("bl_x", "Side (ft, 0 = middle)", value=None, step=0.1),
                                   ui.input_numeric("bl_z", "Height (ft)", value=None, step=0.1), col_widths=[6, 6]),
             )
-        return ui.output_ui("bl_score_ui")
+        return None
 
     @render.ui
     def bl_score_ui():
@@ -347,19 +348,17 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
     def _save():
         if time.monotonic() - _last_save["at"] < 1:   # a double tap isn't two pitches
             return
-        call, spot_mode = (input.bl_call() or "").strip(), input.bl_mode() == "spot"
+        call, spot_mode = (input.bl_call() or "").strip(), bool(input.bl_mark())
         spot = (_get("bl_x"), _get("bl_z")) if spot_mode else None
-        if call and not spot_mode and _score() is None:
+        if call and _score() is None and spot in (None, (None, None)):
             return _stop("Score it 0, 1 or 2, then save.")
-        if call and spot_mode and spot == (None, None):
-            return _stop("Tap where the pitch went, then save.")
         db = get_session()
         try:
             b, ok = _open(db)
             if not ok:
                 return _stop("You can't log pitches in this bullpen.")
             p = blog.add_pitch(db, b, app_state.user_id(), pitch_type=input.bl_type(), call=call, velo=input.bl_velo(),
-                               score=None if spot_mode else _score(), miss=_miss(), spot=spot, notes=input.bl_notes())
+                               score=_score(), miss=_miss(), spot=spot, notes=input.bl_notes())
             said, kind = blog.result_text(p), p.pitch_type.type_name
             note = f"Pitch #{p.pitch_number} saved: {kind}" + (f", {float(p.velocity):.1f} mph" if p.velocity is not None else "") + (f", {said}" if said else "") + "."
         except blog.LogError as e:
@@ -448,7 +447,8 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
             _numeric(ui.input_text("bl_e_velo", "Velo (mph)", value=f"{float(p.velocity):.1f}" if p.velocity is not None else "")),
             ui.layout_columns(ui.input_numeric("bl_e_x", "Actual side (ft)", value=float(p.actual_x), step=0.1),
                               ui.input_numeric("bl_e_z", "Actual height (ft)", value=float(p.actual_z), step=0.1), col_widths=[6, 6])
-            if marked else ui.output_ui("bl_e_score_ui"),
+            if marked else None,
+            ui.output_ui("bl_e_score_ui"),
             ui.input_text("bl_e_notes", "Notes" if p.logged_by_user_id in (None, app_state.user_id()) else "Notes (whoever logged this pitch can see them)", value=p.notes or ""),
             ui.tags.button("Save changes", type="button", class_="btn btn-primary btn-sm", onclick=_send("bl_edit_save", p.command_pitch_id)),
             ui.tags.button("Cancel", type="button", class_="btn btn-outline-secondary btn-sm ms-2", onclick=_send("bl_cancel", p.command_pitch_id)),
@@ -479,7 +479,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
         p = next((x for x in _pitches() if x.command_pitch_id == int(input.bl_edit())), None)
         if p is None:
             return
-        words = p.miss_direction or ""
+        words = (p.miss_direction or "") if p.spot_score is not None else ""   # only a direction someone picked
         info = _info()
         _e_score.set(p.spot_score)
         _e_miss.set((next((v for v in blog.VERTICAL if v in words), None),
@@ -497,7 +497,7 @@ def register_bullpen_log(input, output, session, app_state, get_bullpen_id, get_
         def save(db, p):
             marked = p.actual_x is not None
             blog.edit_pitch(db, p, pitch_type=input.bl_e_type(), call=input.bl_e_call(), velo=input.bl_e_velo(),
-                            score=None if marked else _e_score(), miss=_e_miss(),
+                            score=_e_score(), miss=_e_miss(),
                             spot=(input.bl_e_x(), input.bl_e_z()) if marked else None, notes=input.bl_e_notes())
             return p.pitch_number
         try:

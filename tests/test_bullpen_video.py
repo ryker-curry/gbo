@@ -47,7 +47,7 @@ def test_by_date_and_order(mem):
     assert [d for d, _ in g] == [D2, None]
     assert [c["label"] for c in g[0][1]] == ["Full session video", "c2", "c10", "Pitch #3"]
     assert video_by_date(mem, 2) == [(D1, [{"label": "Bullpen", "url": "https://r2/loose", "bullpen_id": None, "kind": "clip", "pitch_type": None, "detail": None,
-                                             "video_id": 5, "pitch_id": None, "starred": False, "session_type": None, "chart": None, "pitch_number": None}])]
+                                             "video_id": 5, "pitch_id": None, "starred": False, "session_type": None, "chart": None, "warn": None, "pitch_number": None}])]
 
 
 def test_links_blanked_after_load_and_mismatched_session(mem):

@@ -119,7 +119,7 @@ def register_command_dashboard(input, output, session, key_prefix, get_target, s
         try:
             pitches = (
                 db.query(CommandPitch)
-                .options(joinedload(CommandPitch.pitch_type))
+                .options(joinedload(CommandPitch.pitch_type), joinedload(CommandPitch.bullpen).joinedload(BullpenSession.player))
                 .filter(CommandPitch.bullpen_id == target["bullpen_id"])
                 .order_by(CommandPitch.pitch_number)
                 .all()

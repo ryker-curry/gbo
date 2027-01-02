@@ -131,3 +131,31 @@ def test_filter_clips_by_result():
     import bullpen_hub_display as disp
     clips = [{"pitch_type": "Slider", "session_type": "x", "starred": False, "chart": c} for c in ({"score": 2}, {"score": 1}, {"score": 0}, {"score": None}, None)]
     assert [len(disp.filter_clips(clips, result=r)) for r in ("", "2", "1", "0", "miss")] == [5, 1, 1, 1, 2]
+
+
+def test_rapsodo_numbers_beside_the_clip(db):
+    db.add_all([m.RapsodoPitch(rapsodo_pitch_id=1, player_id=1, import_id=1, bullpen_id=1, pitch_number=2, pitch_type_id=1, velocity=89.4,
+                               total_spin=2210, vb_spin=17.2, plate_x_ft=0.4, plate_z_ft=2.0),
+                m.Video(video_id=3, player_id=1, bullpen_id=3, recorded_date=D3, video_url="https://x/3", pitch_number=9)])
+    db.commit()
+    clips = {c["video_id"]: c["chart"] for c in hub.flat_clips(db, 1)}
+    assert clips[1]["data"] == [("Velo", "89.4 mph"), ("Spin", "2,210 rpm"), ("Induced vertical break", "17.2 in")]
+    assert clips[1]["intended"] == (0, 2.5) and clips[3] is None
+    db.query(m.CommandPitch).filter(m.CommandPitch.bullpen_id == 1).delete()
+    db.commit()
+    only = next(c["chart"] for c in hub.flat_clips(db, 1) if c["video_id"] == 1)
+    assert only["actual"] == (0.4, 2.0) and only["intended"] is None and only["pitch_id"] is None
+    db.get(m.Video, 1).pitch_type_id = 2                            # labeled a slider: not the same pitch
+    db.commit()
+    assert next(c["chart"] for c in hub.flat_clips(db, 1) if c["video_id"] == 1) is None
+
+
+def test_clip_text_leads_with_the_score(db):
+    p = db.query(m.CommandPitch).filter(m.CommandPitch.bullpen_id == 1, m.CommandPitch.pitch_number == 2).one()
+    p.spot_score, p.horizontal_miss, p.vertical_miss, p.miss_distance = 1, 0, 0, 0
+    db.commit()
+    clip = next(c for c in hub.flat_clips(db, 1) if c["video_id"] == 1)
+    assert "close" in clip["detail"] and "hit the spot" not in clip["detail"] and clip["chart"]["miss"] is None and clip["warn"] is None
+    db.get(m.Video, 1).pitch_type_id = 2
+    db.commit()
+    assert "check this clip" in next(c for c in hub.flat_clips(db, 1) if c["video_id"] == 1)["warn"]

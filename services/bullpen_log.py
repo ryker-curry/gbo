@@ -3,8 +3,8 @@ GBO -- logging a bullpen by hand (Jan 2027, Ryker: track bullpens without
 Rapsodo, and keep Command Tracker and Bullpen Tracking together).
 
 Every hand-logged pitch is a CommandPitch: pitch type, the call (Level-Zone
-code, same as Game Tracking), velo, and either a 0/1/2 spot score with an
-optional miss direction, or the actual spot it went to.
+code, same as Game Tracking), velo, a 0/1/2 spot score with an optional miss
+direction, and, if someone marks it, where the ball crossed the plate.
 
 The 0/1/2 spot score is its own number. Command Execution % is graded in
 inches from a marked spot, so the two are never averaged together.
@@ -16,6 +16,7 @@ and can_change() decide what he may write.
 import re
 
 from sqlalchemy.orm import joinedload
+from sqlalchemy.orm.exc import DetachedInstanceError
 
 import strike_zone
 from analytics import command_metrics
@@ -87,6 +88,31 @@ def call_code(pitch):
         return None
     level, zone = strike_zone.call_cell(float(pitch.intended_x), float(pitch.intended_z))
     return f"{level}{zone}"
+
+
+def full_call(pitch):
+    """The call as the staff says it, Level-Pitch-Zone: 214. Just Level-Zone if
+    the pitch type has no number."""
+    code = call_code(pitch)
+    digit = PITCH_DIGIT.get(command_metrics.pitch_type_label(pitch))
+    return f"{code[0]}{digit}{code[1]}" if code and digit else code
+
+
+def miss_of(pitch):
+    """Which way a pitch missed, or None. On a scored pitch the saved direction
+    is only what someone picked; without one it comes from the marked spot."""
+    if pitch.spot_score is None:
+        return pitch.miss_direction
+    if pitch.spot_score == 2:
+        return None
+    if pitch.miss_direction or pitch.horizontal_miss is None:
+        return pitch.miss_direction
+    try:
+        throws = _throws(pitch.bullpen)
+    except DetachedInstanceError:   # loaded without its bullpen: better no direction than a wrong side
+        return None
+    said = command_metrics.classify_miss_direction(pitch.horizontal_miss, pitch.vertical_miss, throws)
+    return None if said == command_metrics.ON_TARGET_LABEL else said
 
 
 def code_for_old_zone(zone):
@@ -182,10 +208,12 @@ def _fields(db, throws, pitch_type, his_types, call, velo, score, miss, spot, no
         else:
             x, z = (round(v, 3) for v in strike_zone.decode_pitch_code(level, zone))
     out = {"pitch_type_id": row.pitch_type_id, "intended_x": x, "intended_z": z, "velocity": velo,
-           "notes": (notes or "").strip()[:2000] or None, "spot_score": score if spot is None else None,
+           "notes": (notes or "").strip()[:2000] or None, "spot_score": score,
            "actual_x": spot[0] if spot else None, "actual_z": spot[1] if spot else None,
            **command_metrics.compute_command_pitch_fields(x, z, *(spot or (None, None)), throws)}
-    if spot is None and score in (0, 1):
+    if score == 2:
+        out["miss_direction"] = None
+    elif score is not None:
         up_down, side = miss or (None, None)
         if (up_down and up_down not in VERTICAL) or (side and side not in side_labels(throws)):
             raise LogError("Pick the miss direction again.")
@@ -214,6 +242,23 @@ def edit_pitch(db, pitch, *, pitch_type, call="", velo=None, score=None, miss=No
     his = arsenal(db, b.player_id)
     for k, v in _fields(db, _throws(b), pitch_type, his, call, velo, score, miss, spot, notes, keep=pitch).items():
         setattr(pitch, k, v)
+    db.commit()
+
+
+def mark_spot(db, pitch, spot):
+    """Saves where the ball crossed, (plate_x, plate_z) in feet, or clears it
+    with None. The 0/1/2 score and a miss direction someone picked stay put."""
+    spot = _spot(spot)
+    if spot is not None and pitch.intended_x is None:
+        raise LogError("Add this pitch's call first, then mark where it crossed.")
+    fields = command_metrics.compute_command_pitch_fields(
+        float(pitch.intended_x) if pitch.intended_x is not None else None, float(pitch.intended_z) if pitch.intended_z is not None else None,
+        *(spot or (None, None)), _throws(pitch.bullpen))
+    if pitch.spot_score is not None:
+        fields["miss_direction"] = pitch.miss_direction   # only ever what was picked; see miss_of()
+    for k, v in fields.items():
+        setattr(pitch, k, v)
+    pitch.actual_x, pitch.actual_z = (round(v, 3) for v in spot) if spot else (None, None)
     db.commit()
 
 
@@ -276,7 +321,7 @@ def spot_stats(pitches):
 def _common_miss(pitches):
     """Most frequent recorded miss direction, 'Low Arm Side (3 of 5)', or None.
     Ties and single misses don't count as a pattern."""
-    seen = [p.miss_direction for p in pitches if p.spot_score in (0, 1) and p.miss_direction]
+    seen = [d for d in (miss_of(p) for p in pitches if p.spot_score in (0, 1)) if d]
     counts = sorted(((seen.count(d), d) for d in set(seen)), reverse=True)
     if not counts or counts[0][0] < 2 or (len(counts) > 1 and counts[1][0] == counts[0][0]):
         return None
@@ -298,7 +343,7 @@ def summary(pitches):
 def result_text(pitch):
     """'1, close, Low Arm Side' or 'missed by 4.2 in (High)', or None."""
     if pitch.spot_score is not None:
-        return ", ".join(x for x in (f"{pitch.spot_score}, {SCORES[pitch.spot_score].lower()}", pitch.miss_direction) if x)
+        return ", ".join(x for x in (f"{pitch.spot_score}, {SCORES[pitch.spot_score].lower()}", miss_of(pitch)) if x)
     if pitch.miss_distance is not None:
         d = float(pitch.miss_distance)
         return "hit the spot" if d < 0.05 else f"missed by {d:.1f} in" + (f" ({pitch.miss_direction})" if pitch.miss_direction else "")

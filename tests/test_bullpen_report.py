@@ -81,7 +81,7 @@ def test_finish_and_notes(db):
 
 def test_sheet(db):
     html = render_sheet(build(db))
-    assert "A&lt;b&gt; One" in html and "7/12" in html and "58%" in html and "7/8" in html
+    assert "A&lt;b&gt; One" in html and "7/12" in html and "58%" in html and "7 of 8" in html and "· 214 ·" in html
     for bid in (1, 2, 3):
         render_sheet(build(db, bid))
     assert "No pitches charted" in render_sheet(rep.build(db, 2, 5))
@@ -121,11 +121,6 @@ def test_old_bullpens_stay_open_and_guest_sees_no_notes(db):
 
 
 def test_grids_are_from_the_mound(db):
-    import bullpen_report_display as disp
     html = render_sheet(build(db))                                  # righty: arm side is on the right from the mound
-    assert html.index(">25<") < html.index("24 · ") < html.index(">21<")
+    assert html.index('title="25:') < html.index('title="24:') < html.index('title="21:')
     assert html.index("<span>Glove Side</span><span>pitcher") < html.index("view</span><span>Arm Side")
-    box = str(disp.call_box("24", "R"))
-    assert box.index("Glove Side") < box.index("Arm Side")
-    cells = box.split("height:30px")[1:]
-    assert [i for i, c in enumerate(cells) if "--gbo-crimson" in c] == [11]      # knees row, second from the left
